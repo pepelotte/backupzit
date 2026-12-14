@@ -20,6 +20,11 @@ type Config struct {
 		URL   string `json:"url"`
 		Token string `json:"token"`
 	} `json:"platform"`
+	// Workspace is the itdocs Workspace app; it may only send key.show. Optional.
+	Workspace struct {
+		URL   string `json:"url"`   // https://itdocs.ai/api/public/backup
+		Token string `json:"token"` // created on this server, also stored in the app
+	} `json:"workspace"`
 	BackupZit struct {
 		URL         string `json:"url"`         // https://127.0.0.1:8443
 		Token       string `json:"token"`       // API token of the user svc-connector
@@ -71,6 +76,7 @@ func loadConfig(path string) (*Config, error) {
 		}
 	}
 	env(&c.Platform.Token, "BZC_PLATFORM_TOKEN")
+	env(&c.Workspace.Token, "BZC_WORKSPACE_TOKEN")
 	env(&c.BackupZit.Token, "BZC_BACKUPZIT_TOKEN")
 	env(&c.B2.KeyID, "BZC_B2_KEY_ID")
 	env(&c.B2.AppKey, "BZC_B2_APP_KEY")
@@ -135,6 +141,14 @@ func (c *Config) validate() error {
 	}
 	if strings.HasPrefix(c.BackupZit.URL, "https://") && c.BackupZit.Fingerprint == "" {
 		return errors.New("backupzit.fingerprint is required (journalctl -u backupzit-server | grep fingerprint)")
+	}
+	if c.Workspace.URL != "" {
+		if !strings.HasPrefix(c.Workspace.URL, "https://") {
+			return errors.New("workspace.url must be https://")
+		}
+		if len(strings.TrimSpace(c.Workspace.Token)) < 32 || strings.ContainsAny(c.Workspace.Token, " …") {
+			return errors.New("workspace.token is missing or too short (at least 32 characters, e.g. openssl rand -hex 32)")
+		}
 	}
 	if !strings.HasPrefix(c.IDServer.Issuer, "https://") {
 		return errors.New("id_server.issuer must be https://")

@@ -26,6 +26,7 @@ type connector struct {
 	cfg *Config
 	bz  *backupZit
 	pf  *platform
+	ws  *workspaceSource // nil if not configured
 	b2  *b2
 	log *slog.Logger
 
@@ -40,6 +41,7 @@ func newConnector(cfg *Config, log *slog.Logger) *connector {
 		cfg: cfg, log: log,
 		bz:       newBackupZit(cfg.BackupZit.URL, cfg.BackupZit.Token, cfg.BackupZit.Fingerprint),
 		pf:       newPlatform(cfg.Platform.URL, cfg.Platform.Token),
+		ws:       newWorkspaceSource(cfg.Workspace.URL, cfg.Workspace.Token),
 		b2:       newB2(cfg.B2.KeyID, cfg.B2.AppKey),
 		confirm:  newConfirmer(cfg),
 		runsSent: map[int64]string{},
@@ -70,7 +72,7 @@ func main() {
 		}
 		return
 	}
-	log.Info("backupzit-connector started", "version", version, "platform", cfg.Platform.URL, "console", cfg.BackupZit.URL,
+	log.Info("backupzit-connector started", "version", version, "platform", cfg.Platform.URL, "workspace", cfg.Workspace.URL, "console", cfg.BackupZit.URL,
 		"b2_bucket", cfg.B2.Bucket, "provisioning", cfg.b2Ready())
 	c.loop(ctx)
 	log.Info("backupzit-connector stopped")
@@ -101,6 +103,12 @@ func (c *connector) check(ctx context.Context) bool {
 	}
 	_, err = c.confirm.fetch(ctx)
 	report("ID-Server (Bestätigungen)", err, c.confirm.issuer)
+	if c.ws != nil {
+		_, err = c.ws.claim(ctx, 0)
+		report("Workspace-App (Schlüssel)", err, c.cfg.Workspace.URL)
+	} else {
+		fmt.Printf("–       %-28s nicht eingerichtet: Backup-Schlüssel kann nicht angezeigt werden\n", "Workspace-App")
+	}
 	return ok
 }
 
@@ -112,7 +120,7 @@ func (c *connector) loop(ctx context.Context) {
 	runs := time.NewTicker(15 * time.Second)
 	defer runs.Stop()
 	c.syncStatus(ctx)
-	failures := 0
+	failures, wsFailures := 0, 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -127,6 +135,17 @@ func (c *connector) loop(ctx context.Context) {
 			} else if failures > 0 {
 				c.log.Info("platform reachable again", "after_failures", failures)
 				failures = 0
+			}
+			if c.ws != nil {
+				if err := c.processWorkspace(ctx); err != nil {
+					wsFailures++
+					if wsFailures == 1 || wsFailures%60 == 0 {
+						c.log.Error("fetching workspace commands failed", "err", err, "failures", wsFailures)
+					}
+				} else if wsFailures > 0 {
+					c.log.Info("workspace app reachable again", "after_failures", wsFailures)
+					wsFailures = 0
+				}
 			}
 		case <-full.C:
 			c.syncStatus(ctx)

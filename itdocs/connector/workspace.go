@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// workspaceSource is the second, narrow command source: the itdocs Workspace
+// app (https://itdocs.ai). It may only ask for the customer key (key.show),
+// so the key never passes through the management platform. Everything else
+// from this source is refused. key.show itself is only carried out with a
+// fresh second-factor confirmation of a customer admin from the ID server,
+// so a stolen workspace token alone reveals nothing.
+//
+// Protocol (POST, JSON, "Authorization: Bearer <token>"):
+//
+//	<url>/claim  {"limit": n}                         -> {"commands": [Command…]}
+//	<url>/result {"id", "status": "done"|"failed", "result", "error"} -> 2xx
+type workspaceSource struct {
+	url, token string
+	http       *http.Client
+}
+
+// workspaceActions are the only actions accepted from the Workspace app.
+var workspaceActions = map[string]bool{"key.show": true}
+
+func newWorkspaceSource(url, token string) *workspaceSource {
+	if url == "" {
+		return nil
+	}
+	return &workspaceSource{url: strings.TrimRight(url, "/"), token: token, http: &http.Client{Timeout: time.Minute}}
+}
+
+func (w *workspaceSource) call(ctx context.Context, path string, body, out any) error {
+	return doJSON(ctx, w.http, http.MethodPost, w.url+path, map[string]string{"Authorization": "Bearer " + w.token}, body, out)
+}
+
+func (w *workspaceSource) claim(ctx context.Context, limit int) ([]Command, error) {
+	var out struct {
+		Commands []Command `json:"commands"`
+	}
+	err := w.call(ctx, "/claim", map[string]int{"limit": limit}, &out)
+	return out.Commands, err
+}
+
+func (w *workspaceSource) complete(ctx context.Context, id string, result any, failure error) error {
+	body := map[string]any{"id": id, "status": "done", "result": result}
+	if failure != nil {
+		body = map[string]any{"id": id, "status": "failed", "result": result, "error": failure.Error()}
+	}
+	if body["result"] == nil {
+		body["result"] = map[string]any{}
+	}
+	return w.call(ctx, "/result", body, nil)
+}
+
+var errWorkspaceAction = errors.New("aus der Workspace-App ist nur das Anzeigen des Backup-Schlüssels (key.show) erlaubt")
+
+// processWorkspace claims and carries out key.show commands of the Workspace app.
+func (c *connector) processWorkspace(ctx context.Context) error {
+	cmds, err := c.ws.claim(ctx, 5)
+	if err != nil {
+		return err
+	}
+	for _, cmd := range cmds {
+		var res any
+		var err error
+		if workspaceActions[cmd.Action] {
+			cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			res, err = c.run(cctx, cmd)
+			cancel()
+		} else {
+			err = &userError{errWorkspaceAction.Error()}
+		}
+		if err == nil {
+			c.log.Info("workspace command done", "id", cmd.ID, "action", cmd.Action, "customer", cmd.CustomerID)
+		} else {
+			c.log.Warn("workspace command failed", "id", cmd.ID, "action", cmd.Action, "customer", cmd.CustomerID, "err", err)
+		}
+		if cerr := c.ws.complete(context.WithoutCancel(ctx), cmd.ID, res, err); cerr != nil {
+			c.log.Error("reporting the workspace result failed", "id", cmd.ID, "err", cerr)
+		}
+	}
+	return nil
+}

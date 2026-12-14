@@ -3,6 +3,10 @@
     "url": "https://utaeheohhjivuiliqhrv.supabase.co/functions/v1/backupzit-connector",
     "token": "BACKUPZIT_CONNECTOR_TOKEN aus Supabase"
   },
+  "workspace": {
+    "url": "",
+    "token": ""
+  },
   "backupzit": {
     "url": "https://127.0.0.1:8443",
     "token": "API-Token des Benutzers svc-connector (bzt_…)",

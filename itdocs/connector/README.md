@@ -31,8 +31,10 @@ journalctl -u backupzit-connector -f
 | `b2.key_id`, `b2.app_key` | Verwaltungsschlüssel für Backblaze: darf Buckets auflisten sowie Schlüssel anlegen und löschen |
 | `b2.bucket` | gemeinsamer Backup-Bucket (privat, Object Lock aktiv) |
 | `b2.lock_days` | Unveränderlichkeit neuer Kundenspeicher in Tagen (Standard 30) |
+| `workspace.url` | Auftragsliste der Workspace-App für den Backup-Schlüssel: `https://itdocs.ai/api/public/backup` (optional) |
+| `workspace.token` | auf diesem Server erzeugt (`openssl rand -hex 32`), dieselbe Zeichenfolge steht in der App als Secret `BACKUP_CONNECTOR_KEY` |
 
-Geheimnisse können auch per Umgebungsvariable kommen: `BZC_PLATFORM_TOKEN`, `BZC_BACKUPZIT_TOKEN`, `BZC_B2_KEY_ID`, `BZC_B2_APP_KEY`.
+Geheimnisse können auch per Umgebungsvariable kommen: `BZC_PLATFORM_TOKEN`, `BZC_WORKSPACE_TOKEN`, `BZC_BACKUPZIT_TOKEN`, `BZC_B2_KEY_ID`, `BZC_B2_APP_KEY`.
 
 ## Kundenspeicher (`target.provision`)
 
@@ -54,6 +56,15 @@ Der Kundenschlüssel bleibt in BackupZit und geht nicht an die Plattform. Die Pl
 - **`restore.machine` / `restore.volumes`**: je Zuordnung eine Wiederherstellung auf eine ganze Platte (`POST /runs/{id}/restore-disk`, Bestätigung des Löschens durch die Plattform). Einzelne Volumes ohne den Rest der Platte gehen nicht.
 - **`key.show`** (Backup-Schlüssel für Kunden-Admins): `{"id_token", "public_key"}`. Der Connector prüft das ID-Token der Bestätigung selbst (Client `itdocs-confirm` am ID-Server `login.itdocs.ai`: Signatur, zweiter Faktor höchstens 5 Minuten vorher eingegeben (Ausstellung des Tokens), `nonce` = Aktion `backup.key.show` + Kunde + SHA-256 des Browser-Schlüssels, nur einmal), außerdem `itdocs_workspace_role = customer_admin` und `customer_id` der Organisation = Kunde des Auftrags. Dann liest er den Schlüssel des Cloud-Speichers und gibt ihn **nur verschlüsselt** für den Browser zurück (RSA-OAEP-256). `target.provision` und `target.create` liefern keinen Schlüssel mehr, nur `key_id`.
 - **`recovery.code`**: `recovery.json` für den Wiederherstellungsstick, standardmäßig 24 Stunden gültig, für mehrere Starts; `recovery.revoke` widerruft die Codes des Kunden (oder eines Geräts).
+
+## Zweite Quelle: Workspace-App (nur `key.show`)
+
+Den Backup-Schlüssel fordert die Workspace-App an, nicht die Management-Plattform. Der Connector
+fragt deshalb zusätzlich alle `poll_seconds` die Auftragsliste der Workspace-App ab
+(`POST <workspace.url>/claim` mit `{"limit": 5}` → `{"commands": [...]}`, Ergebnis per
+`POST <workspace.url>/result` mit `{"id", "status", "result", "error"}`, beides mit
+`Authorization: Bearer <workspace.token>`). Von dort führt er **nur** `key.show` aus, alle
+anderen Aufträge lehnt er ab. Der Schlüssel läuft damit nie über die Management-Plattform.
 
 ## Agent-Installation (`agent.installer`)
 
