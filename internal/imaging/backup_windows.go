@@ -33,6 +33,9 @@ type BackupOptions struct {
 	Tags       []string
 	// Progress is called with bytes processed and total bytes to process.
 	Progress func(done, total uint64)
+	// Notice reports a change the agent made for the backup, e.g. a raised
+	// shadow copy storage. Optional.
+	Notice func(string)
 }
 
 func included(sel []int, n int) bool {
@@ -111,6 +114,11 @@ func Backup(ctx context.Context, r *repo.Repository, opts BackupOptions) (*repo.
 				}
 			}
 		}
+		notice := opts.Notice
+		if notice == nil {
+			notice = func(string) {}
+		}
+		ensureShadowStorage(ctx, vols, notice, addErr)
 		timeout := opts.VSSTimeout
 		if timeout <= 0 {
 			timeout = 5 * time.Minute
@@ -290,6 +298,9 @@ func imagePartition(ctx context.Context, r *repo.Repository, disk *os.File, p Pa
 			continue
 		}
 		if _, err := src.ReadAt(buf[:n], int64(i*BlockSize)); err != nil {
+			if pi.Source == "vss" && errors.Is(err, windows.ERROR_NOT_READY) {
+				return fmt.Errorf("read block %d at %d: Windows deleted the shadow copy during the backup, usually because the shadow copy storage is too small or the volume is full (event log: Volsnap 36): %w", i, i*BlockSize, err)
+			}
 			return fmt.Errorf("read block %d at %d: %w", i, i*BlockSize, err)
 		}
 		id, _, err := r.SaveBlob(ctx, repo.DataBlob, buf[:n])
