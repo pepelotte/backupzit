@@ -41,12 +41,17 @@ func (a *Agent) imageBackup(ctx context.Context, run api.Run) api.RunResult {
 	}
 	defer lock.Unlock()
 	var lastLog time.Time
+	var notices []string
 	sn, err := imaging.Backup(ctx, r, imaging.BackupOptions{
 		Disk:       run.ImageDisk,
 		Partitions: run.ImagePartitions,
 		VSS:        a.VSS,
 		Version:    a.version,
 		Tags:       []string{fmt.Sprintf("run:%d", run.ID), jobTag(run.JobID)},
+		Notice: func(msg string) {
+			a.log.Info(msg, "run", run.ID)
+			notices = append(notices, msg)
+		},
 		Progress: func(done, total uint64) {
 			a.progress(ctx, done, total, 0)
 			if time.Since(lastLog) > time.Minute {
@@ -63,6 +68,9 @@ func (a *Agent) imageBackup(ctx context.Context, run api.Run) api.RunResult {
 	res := api.RunResult{Status: api.StatusSuccess, SnapshotID: sn.ID.String(), Stats: stats, Details: details, Errors: sn.Stats.Errors}
 	if len(sn.VSSVolumes) > 0 {
 		res.Message = "Read from VSS snapshot of " + strings.Join(sn.VSSVolumes, ", ")
+	}
+	if len(notices) > 0 {
+		res.Message = strings.TrimSpace(res.Message + ". " + strings.Join(notices, ". "))
 	}
 	if len(sn.Stats.Errors) > 0 {
 		res.Status = api.StatusWarning

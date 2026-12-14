@@ -26,6 +26,7 @@ type BackupOptions struct {
 	Version    string
 	Tags       []string
 	Progress   func(done, total uint64)
+	Notice     func(string)
 }
 
 // Backup is not supported on this platform yet.
