@@ -57,6 +57,26 @@ type confirmClaims struct {
 	WorkspaceRole string `json:"itdocs_workspace_role"`
 	// Organizations of the account: alias (= workspace ID) -> attributes.
 	Orgs map[string]map[string]any `json:"itdocs_org"`
+	// IT Docs technicians made admin of a workspace on the ID server (add-staff.sh
+	// --admin-of; never the platform): "<workspace_id>/<customer_id>".
+	StaffAdminOf []string `json:"itdocs_staff_admin_of"`
+}
+
+// adminOf reports whether the account may act as admin of the customer: a customer
+// admin of its workspace, or a technician made admin of it.
+func (c *confirmClaims) adminOf(customer string) bool {
+	if customer == "" {
+		return false
+	}
+	if c.WorkspaceRole == "customer_admin" && c.customerID() == customer {
+		return true
+	}
+	for _, v := range c.StaffAdminOf {
+		if i := strings.IndexByte(v, '/'); i > 0 && v[i+1:] == customer {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *confirmClaims) hasAud(client string) bool {
@@ -308,11 +328,12 @@ func actKeyShow(ctx context.Context, c *connector, cmd Command) (any, error) {
 		return nil, errConfirm
 	}
 	switch {
-	case cl.WorkspaceRole != "customer_admin":
-		c.log.Warn("key.show refused: not a customer admin", "customer", cmd.CustomerID, "user", cl.Sub)
+	case cl.adminOf(cmd.CustomerID):
+	case cl.WorkspaceRole != "customer_admin" && len(cl.StaffAdminOf) == 0:
+		c.log.Warn("key.show refused: not a customer admin", "customer", cmd.CustomerID, "user", cl.Sub, "email", cl.Email)
 		return nil, fail("Den Backup-Schlüssel können nur Administratoren des Kunden anzeigen")
-	case cl.customerID() == "" || cl.customerID() != cmd.CustomerID:
-		c.log.Warn("key.show refused: other customer", "customer", cmd.CustomerID, "user", cl.Sub)
+	default:
+		c.log.Warn("key.show refused: other customer", "customer", cmd.CustomerID, "user", cl.Sub, "email", cl.Email)
 		return nil, fail("Die Bestätigung gehört zu einem anderen Kunden")
 	}
 	cloud, _, err := c.customerCloudTarget(ctx, cmd.CustomerID)

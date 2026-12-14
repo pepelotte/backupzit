@@ -108,6 +108,11 @@ func TestKeyShow(t *testing.T) {
 		"forged":           {newIDServer(t).token(nonce, nil), pub, "zweiten Faktor"},
 		"weak browser key": {ids.token(nonce, nil), base64.StdEncoding.EncodeToString(smallDer), "2048"},
 		"no token":         {"", pub, "zweiten Faktor"},
+		"technician of another customer": {ids.token(nonce, func(m map[string]any) {
+			delete(m, "itdocs_workspace_role")
+			m["itdocs_org"] = map[string]any{}
+			m["itdocs_staff_admin_of"] = []any{"11111111-1111-4111-8111-111111111111/99999999-9999-4999-8999-999999999999"}
+		}), pub, "anderen Kunden"},
 	} {
 		id := f.enqueue("key.show", map[string]any{"id_token": tc.token, "public_key": tc.pub})
 		process(t, c)
@@ -115,6 +120,19 @@ func TestKeyShow(t *testing.T) {
 			t.Errorf("%s: %v", name, res)
 		}
 	}
+	// A technician made admin of this customer's workspace (add-staff.sh --admin-of).
+	id = f.enqueue("key.show", map[string]any{"id_token": ids.token(nonce, func(m map[string]any) {
+		delete(m, "itdocs_workspace_role")
+		delete(m, "itdocs_workspace_id")
+		m["itdocs_org"] = map[string]any{}
+		m["email"] = "h.faiss@itdocs.de"
+		m["itdocs_staff_admin_of"] = []any{"11111111-1111-4111-8111-111111111111/x", "22222222-2222-4222-8222-222222222222/" + customer}
+	}), "public_key": pub})
+	process(t, c)
+	if res := f.result(id); res["status"] != "done" || res["result"].(map[string]any)["confirmed_by"] != "h.faiss@itdocs.de" {
+		t.Fatalf("technician admin: %v", res)
+	}
+
 	// Used once only.
 	for i, want := range []string{"done", "failed"} {
 		id := f.enqueue("key.show", map[string]any{"id_token": reused, "public_key": pub})
@@ -123,7 +141,7 @@ func TestKeyShow(t *testing.T) {
 			t.Errorf("use %d: %v", i+1, res)
 		}
 	}
-	if len(f.keyReads) != 2 {
-		t.Errorf("console asked %d times, want 2", len(f.keyReads))
+	if len(f.keyReads) != 3 {
+		t.Errorf("console asked %d times, want 3", len(f.keyReads))
 	}
 }
