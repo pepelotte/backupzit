@@ -108,6 +108,14 @@ func TestKeyShow(t *testing.T) {
 		"forged":           {newIDServer(t).token(nonce, nil), pub, "zweiten Faktor"},
 		"weak browser key": {ids.token(nonce, nil), base64.StdEncoding.EncodeToString(smallDer), "2048"},
 		"no token":         {"", pub, "zweiten Faktor"},
+		"org of another workspace": {ids.token(nonce, func(m map[string]any) {
+			m["itdocs_org"] = map[string]any{"x": map[string]any{"customer_id": []any{customer}, "workspace_id": []any{"other"}}}
+		}), pub, "anderen Kunden"},
+		"two orgs for one workspace": {ids.token(nonce, func(m map[string]any) {
+			m["itdocs_org"] = map[string]any{
+				"a": map[string]any{"customer_id": []any{customer}, "workspace_id": []any{m["itdocs_workspace_id"]}},
+				"b": map[string]any{"customer_id": []any{"other"}, "workspace_id": []any{m["itdocs_workspace_id"]}}}
+		}), pub, "anderen Kunden"},
 		"technician of another customer": {ids.token(nonce, func(m map[string]any) {
 			delete(m, "itdocs_workspace_role")
 			m["itdocs_org"] = map[string]any{}
@@ -120,6 +128,15 @@ func TestKeyShow(t *testing.T) {
 			t.Errorf("%s: %v", name, res)
 		}
 	}
+	// An older workspace: the organization's alias is not the workspace ID.
+	id = f.enqueue("key.show", map[string]any{"id_token": ids.token(nonce, func(m map[string]any) {
+		m["itdocs_org"] = map[string]any{"test-workspace": map[string]any{"customer_id": []any{customer}, "workspace_id": []any{m["itdocs_workspace_id"]}}}
+	}), "public_key": pub})
+	process(t, c)
+	if res := f.result(id); res["status"] != "done" {
+		t.Fatalf("older workspace: %v", res)
+	}
+
 	// A technician made admin of this customer's workspace (add-staff.sh --admin-of).
 	id = f.enqueue("key.show", map[string]any{"id_token": ids.token(nonce, func(m map[string]any) {
 		delete(m, "itdocs_workspace_role")
@@ -141,7 +158,7 @@ func TestKeyShow(t *testing.T) {
 			t.Errorf("use %d: %v", i+1, res)
 		}
 	}
-	if len(f.keyReads) != 3 {
-		t.Errorf("console asked %d times, want 3", len(f.keyReads))
+	if len(f.keyReads) != 4 {
+		t.Errorf("console asked %d times, want 4", len(f.keyReads))
 	}
 }

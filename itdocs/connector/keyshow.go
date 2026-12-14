@@ -97,14 +97,31 @@ func (c *confirmClaims) hasAud(client string) bool {
 
 // customerID is the platform customer the account belongs to: the customer_id of the
 // organization of its workspace.
+// customerID is the customer of the account's workspace. The organization is found by
+// its attribute workspace_id: older workspaces have another alias than their ID.
 func (c *confirmClaims) customerID() string {
-	org := c.Orgs[c.WorkspaceID]
-	v, _ := org["customer_id"].([]any)
-	if len(v) != 1 {
+	if c.WorkspaceID == "" {
 		return ""
 	}
-	s, _ := v[0].(string)
-	return s
+	one := func(org map[string]any, name string) string {
+		v, _ := org[name].([]any)
+		if len(v) != 1 {
+			return ""
+		}
+		s, _ := v[0].(string)
+		return s
+	}
+	found := ""
+	for _, org := range c.Orgs {
+		if one(org, "workspace_id") != c.WorkspaceID {
+			continue
+		}
+		if found != "" {
+			return "" // two organizations for one workspace: refuse
+		}
+		found = one(org, "customer_id")
+	}
+	return found
 }
 
 type confirmer struct {
