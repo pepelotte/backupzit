@@ -44,7 +44,7 @@ func (s *idServer) token(nonce string, change func(m map[string]any)) string {
 	now := time.Now().Unix()
 	ws := "11111111-1111-4111-8111-111111111111"
 	m := map[string]any{"iss": "https://login.itdocs.ai/realms/itdocs", "aud": "itdocs-confirm", "azp": "itdocs-confirm", "typ": "ID",
-		"sub": "u-anna", "email": "anna@muster.de", "exp": now + 300, "auth_time": now - 5, "nonce": nonce, "jti": fmt.Sprintf("j%d", s.n),
+		"sub": "u-anna", "email": "anna@muster.de", "exp": now + 300, "iat": now, "auth_time": now - 8*3600, "nonce": nonce, "jti": fmt.Sprintf("j%d", s.n),
 		"itdocs_workspace_id": ws, "itdocs_workspace_role": "customer_admin",
 		"itdocs_org": map[string]any{ws: map[string]any{"customer_id": []any{customer}, "workspace_id": []any{ws}, "id": "org-1"}}}
 	if change != nil {
@@ -101,7 +101,7 @@ func TestKeyShow(t *testing.T) {
 		"no admin":         {ids.token(nonce, func(m map[string]any) { m["itdocs_workspace_role"] = "user" }), pub, "nur Administratoren"},
 		"other customer":   {ids.token(nonce, func(m map[string]any) { m["itdocs_org"] = map[string]any{} }), pub, "anderen Kunden"},
 		"other workspace":  {ids.token(nonce, func(m map[string]any) { m["itdocs_workspace_id"] = "x" }), pub, "anderen Kunden"},
-		"old sign-in":      {ids.token(nonce, func(m map[string]any) { m["auth_time"] = time.Now().Add(-10 * time.Minute).Unix() }), pub, "zweiten Faktor"},
+		"old token":        {ids.token(nonce, func(m map[string]any) { m["iat"] = time.Now().Add(-10 * time.Minute).Unix() }), pub, "zweiten Faktor"},
 		"other client":     {ids.token(nonce, func(m map[string]any) { m["aud"], m["azp"] = "itdocs-workspace", "itdocs-workspace" }), pub, "zweiten Faktor"},
 		"swapped key":      {ids.token(nonce, nil), base64.StdEncoding.EncodeToString(otherDer), "zweiten Faktor"},
 		"other action":     {ids.token(confirmNonce("admin.grant", customer, fmt.Sprintf("%x", fp)), nil), pub, "zweiten Faktor"},

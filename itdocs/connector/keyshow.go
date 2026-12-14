@@ -47,6 +47,7 @@ type confirmClaims struct {
 	Typ      string          `json:"typ"`
 	Sub      string          `json:"sub"`
 	Exp      int64           `json:"exp"`
+	Iat      int64           `json:"iat"`
 	AuthTime int64           `json:"auth_time"`
 	Nonce    string          `json:"nonce"`
 	Jti      string          `json:"jti"`
@@ -146,12 +147,15 @@ func (v *confirmer) check(ctx context.Context, token, nonce string) (*confirmCla
 		return nil, errors.New("sub or jti missing")
 	case now.After(time.Unix(cl.Exp, 0).Add(confirmSkew)):
 		return nil, errors.New("expired")
-	case cl.AuthTime == 0 || now.Sub(time.Unix(cl.AuthTime, 0)) > confirmMaxAge || time.Unix(cl.AuthTime, 0).After(now.Add(confirmSkew)):
-		return nil, errors.New("sign-in not fresh")
+	case cl.Iat == 0 || now.Sub(time.Unix(cl.Iat, 0)) > confirmMaxAge || time.Unix(cl.Iat, 0).After(now.Add(confirmSkew)):
+		// Tokens of this client exist only right after the second factor (flow
+		// itdocs-confirm-v1), so the issue time is when it was entered. auth_time is the
+		// start of the SSO session and may be old.
+		return nil, errors.New("token not fresh")
 	case cl.Nonce == "" || cl.Nonce != nonce:
 		return nil, errors.New("nonce does not match the action")
 	}
-	if err := v.useOnce(cl.Jti, time.Unix(cl.AuthTime, 0).Add(confirmMaxAge+confirmSkew)); err != nil {
+	if err := v.useOnce(cl.Jti, time.Unix(cl.Iat, 0).Add(confirmMaxAge+confirmSkew)); err != nil {
 		return nil, err
 	}
 	return &cl, nil
