@@ -1320,6 +1320,10 @@
           "immutable_days": {
             "type": "integer"
           },
+          "key_id": {
+            "description": "Encrypted targets: first 8 hex digits of the SHA-256 of the recovery key (targets sharing a key have the same ID); not secret",
+            "type": "string"
+          },
           "kind": {
             "example": "sftp",
             "type": "string"
@@ -2750,6 +2754,57 @@
           }
         },
         "summary": "Change a storage target's name or credentials",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/api/v1/targets/{id}/recovery-key": {
+      "get": {
+        "description": "Role: administrator (storage). Returns the recovery key of an encrypted target. Every read is in the audit log. For a caller that hands the key to its owner after its own checks.",
+        "operationId": "getRecoveryKey",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "key_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "recovery_key": {
+                      "type": "string"
+                    },
+                    "target_id": {
+                      "format": "int64",
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Recovery key"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "summary": "Read the recovery key of a target",
         "tags": [
           "storage"
         ]

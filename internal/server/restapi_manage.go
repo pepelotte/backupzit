@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,8 +24,22 @@ import (
 
 // apiTargetJSON is a storage target without its credentials.
 func apiTargetJSON(t Target) map[string]any {
-	return map[string]any{"id": t.ID, "name": t.Name, "kind": t.Kind, "location": t.URL,
+	out := map[string]any{"id": t.ID, "name": t.Name, "kind": t.Kind, "location": t.URL,
 		"encrypted": t.Encrypted, "immutable_days": t.S3LockDays}
+	if id := recoveryKeyID(t.RecoveryKey); t.Encrypted && id != "" {
+		out["key_id"] = id
+	}
+	return out
+}
+
+// recoveryKeyID names a recovery key without revealing it: the first 8 hex
+// digits of its SHA-256. Targets sharing a key have the same ID.
+func recoveryKeyID(key string) string {
+	if key == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:4])
 }
 
 // apiTargetRequest is the body of POST /api/v1/targets: the fields of the
@@ -144,6 +160,26 @@ func (s *Server) registerAPIManage(mux *http.ServeMux) {
 			out["test"] = s.apiTargetTest(r, saved)
 		}
 		return out, nil
+	}))
+	// The recovery key of an encrypted target, for a caller that hands it to
+	// the customer itself (the itdocs connector after its own checks).
+	// Storage role; every read is in the audit log.
+	mux.HandleFunc("GET /api/v1/targets/{id}/recovery-key", s.api(PermStorage, func(w http.ResponseWriter, r *http.Request) (any, error) {
+		id, err := pathInt(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		t, err := s.store.GetTarget(r.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		if !t.Encrypted || t.RecoveryKey == "" {
+			return nil, apiErr(http.StatusConflict, "storage target %d is not encrypted", id)
+		}
+		s.log.Warn("recovery key read over the API", "target", t.Name)
+		s.audit(r, "storage.recovery_key", "recovery key of %s read over the API", t.Name)
+		w.Header().Set("Cache-Control", "no-store")
+		return map[string]any{"target_id": t.ID, "name": t.Name, "key_id": recoveryKeyID(t.RecoveryKey), "recovery_key": t.RecoveryKey}, nil
 	}))
 	mux.HandleFunc("PATCH /api/v1/targets/{id}", s.api(PermStorage, func(w http.ResponseWriter, r *http.Request) (any, error) {
 		id, err := pathInt(r, "id")
