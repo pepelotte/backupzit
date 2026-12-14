@@ -11,6 +11,9 @@ Group=backupzit-connector
 ExecStart=/usr/bin/backupzit-connector -config /etc/backupzit-connector/config.json
 Restart=always
 RestartSec=15
+# Used confirmations (key.show) must survive a restart: /var/lib/backupzit-connector
+StateDirectory=backupzit-connector
+StateDirectoryMode=0700
 
 # It only talks HTTPS outwards and to the console on localhost.
 NoNewPrivileges=yes

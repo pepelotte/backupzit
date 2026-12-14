@@ -42,7 +42,7 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("provision: %v", res)
 	}
 	r := res["result"].(map[string]any)
-	if len(fmt.Sprint(r["recovery_key"])) != 39 || !strings.Contains(fmt.Sprint(r["target"]), "itdocs-bz-backups/c-"+customer) {
+	if _, leaked := r["recovery_key"]; leaked || len(fmt.Sprint(r["key_id"])) != 8 || !strings.Contains(fmt.Sprint(r["target"]), "itdocs-bz-backups/c-"+customer) {
 		t.Errorf("provision result: %v", r)
 	}
 	if res := step("provision again", "target.provision", map[string]string{"name": "E2E Kunde"}); res["status"] != "failed" {

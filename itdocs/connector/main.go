@@ -29,6 +29,8 @@ type connector struct {
 	b2  *b2
 	log *slog.Logger
 
+	confirm *confirmer // ID tokens of confirmations (key.show)
+
 	mu       sync.Mutex
 	runsSent map[int64]string // run id -> status|finished, to report changes once
 }
@@ -39,6 +41,7 @@ func newConnector(cfg *Config, log *slog.Logger) *connector {
 		bz:       newBackupZit(cfg.BackupZit.URL, cfg.BackupZit.Token, cfg.BackupZit.Fingerprint),
 		pf:       newPlatform(cfg.Platform.URL, cfg.Platform.Token),
 		b2:       newB2(cfg.B2.KeyID, cfg.B2.AppKey),
+		confirm:  newConfirmer(cfg),
 		runsSent: map[int64]string{},
 	}
 }
@@ -96,6 +99,8 @@ func (c *connector) check(ctx context.Context) bool {
 	} else {
 		fmt.Printf("–       %-28s nicht eingerichtet: Speicher kann nicht automatisch angelegt werden\n", "Backblaze")
 	}
+	_, err = c.confirm.fetch(ctx)
+	report("ID-Server (Bestätigungen)", err, c.confirm.issuer)
 	return ok
 }
 

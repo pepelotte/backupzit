@@ -43,6 +43,14 @@ type Config struct {
 	// DistDir holds the agent packages the console ships
 	// (/usr/share/backupzit/dist); agent.installer takes them from there.
 	DistDir string `json:"dist_dir"`
+	// IDServer: confirmations by a customer admin with his second factor (key.show).
+	IDServer struct {
+		Issuer        string `json:"issuer"`         // https://login.itdocs.ai/realms/itdocs
+		ConfirmClient string `json:"confirm_client"` // itdocs-confirm
+	} `json:"id_server"`
+	// StateDir keeps what must survive a restart (used confirmations); systemd sets
+	// STATE_DIRECTORY (/var/lib/backupzit-connector).
+	StateDir string `json:"state_dir"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -87,6 +95,18 @@ func loadConfig(path string) (*Config, error) {
 	if c.DistDir == "" {
 		c.DistDir = "/usr/share/backupzit/dist"
 	}
+	if c.IDServer.Issuer == "" {
+		c.IDServer.Issuer = "https://login.itdocs.ai/realms/itdocs"
+	}
+	if c.IDServer.ConfirmClient == "" {
+		c.IDServer.ConfirmClient = "itdocs-confirm"
+	}
+	if c.StateDir == "" {
+		c.StateDir = os.Getenv("STATE_DIRECTORY")
+	}
+	if c.StateDir == "" {
+		c.StateDir = c.TempDir
+	}
 	return &c, c.validate()
 }
 
@@ -115,6 +135,9 @@ func (c *Config) validate() error {
 	}
 	if strings.HasPrefix(c.BackupZit.URL, "https://") && c.BackupZit.Fingerprint == "" {
 		return errors.New("backupzit.fingerprint is required (journalctl -u backupzit-server | grep fingerprint)")
+	}
+	if !strings.HasPrefix(c.IDServer.Issuer, "https://") {
+		return errors.New("id_server.issuer must be https://")
 	}
 	if c.B2.LockDays > 3650 {
 		return errors.New("b2.lock_days must be at most 3650")

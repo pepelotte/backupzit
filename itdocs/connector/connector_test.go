@@ -53,6 +53,7 @@ type fakes struct {
 	restores      []map[string]any // POST /runs/{id}/restore and restore-disk, with "_path"
 	revokes       []map[string]any
 	running       map[string]any // a running run in GET /runs
+	keyReads      []string
 }
 
 func newFakes(t *testing.T) (*fakes, *connector) {
@@ -163,6 +164,9 @@ func (f *fakes) backupZit(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && p == "/status":
 		writeJSON(w, 200, map[string]any{"version": "0.48.2+itdocs.1", "agents": 1})
+	case r.Method == "GET" && strings.HasPrefix(p, "/targets/") && strings.HasSuffix(p, "/recovery-key"):
+		f.keyReads = append(f.keyReads, p)
+		writeJSON(w, 200, map[string]any{"target_id": 3, "key_id": "5f1c2a9e", "recovery_key": "K7QM-2XRD-ABCD-EFGH-JKLM-NPQR-STUV-WXYZ"})
 	case r.Method == "GET" && p == "/targets":
 		writeJSON(w, 200, f.targets)
 	case r.Method == "POST" && p == "/targets":
@@ -180,7 +184,7 @@ func (f *fakes) backupZit(w http.ResponseWriter, r *http.Request) {
 		case "smb":
 			loc = fmt.Sprintf("smb://%s@%s/%s/%s", b["smb_user"], b["smb_host"], b["smb_share"], b["smb_path"])
 		}
-		t := map[string]any{"id": len(f.targets) + 1, "name": b["name"], "kind": kind, "location": loc, "encrypted": true, "immutable_days": b["s3_lock_days"]}
+		t := map[string]any{"id": len(f.targets) + 1, "name": b["name"], "kind": kind, "location": loc, "encrypted": true, "immutable_days": b["s3_lock_days"], "key_id": "5f1c2a9e"}
 		f.targets = append(f.targets, t)
 		res := map[string]any{"target": t, "recovery_key": "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH"}
 		if b["recovery_key_from"] != nil {
@@ -292,7 +296,7 @@ func TestProvision(t *testing.T) {
 		t.Fatalf("provision: %v", res)
 	}
 	r := res["result"].(map[string]any)
-	if r["recovery_key"] == "" || r["prefix"] != "c-"+customer || r["test"].(map[string]any)["ok"] != true {
+	if _, leaked := r["recovery_key"]; leaked || r["key_id"] != "5f1c2a9e" || r["prefix"] != "c-"+customer || r["test"].(map[string]any)["ok"] != true {
 		t.Errorf("result: %v", r)
 	}
 	if len(f.b2Keys) != 1 {

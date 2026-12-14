@@ -74,6 +74,7 @@ var actions = map[string]handler{
 	"restore.volumes":        actRestoreDisks(true),
 	"recovery.code":          actRecoveryCode,
 	"recovery.revoke":        actRecoveryRevoke,
+	"key.show":               actKeyShow,
 }
 
 // notYet are actions the platform already sends that need more work in
@@ -171,9 +172,8 @@ func actTargetProvision(ctx context.Context, c *connector, cmd Command) (any, er
 		return nil, err
 	}
 	var res struct {
-		Target      map[string]any `json:"target"`
-		RecoveryKey string         `json:"recovery_key"`
-		Test        *struct {
+		Target map[string]any `json:"target"`
+		Test   *struct {
 			OK      bool   `json:"ok"`
 			Message string `json:"message"`
 		} `json:"test"`
@@ -200,7 +200,8 @@ func actTargetProvision(ctx context.Context, c *connector, cmd Command) (any, er
 		}
 	}
 	c.log.Info("customer storage provisioned", "customer", cmd.CustomerID, "target", int64(id), "prefix", prefix)
-	out := map[string]any{"target": res.Target, "recovery_key": res.RecoveryKey, "bucket": c.cfg.B2.Bucket, "prefix": prefix}
+	// The recovery key stays on the backup server; customer admins see it with key.show.
+	out := map[string]any{"target": res.Target, "key_id": res.Target["key_id"], "bucket": c.cfg.B2.Bucket, "prefix": prefix}
 	if test != nil {
 		out["test"] = test
 	}
@@ -221,8 +222,14 @@ func actTargetCreate(ctx context.Context, c *connector, cmd Command) (any, error
 		}
 	}
 	var res map[string]any
-	err := c.bz.call(ctx, http.MethodPost, "/targets", body, &res)
-	return res, err
+	if err := c.bz.call(ctx, http.MethodPost, "/targets", body, &res); err != nil {
+		return nil, err
+	}
+	delete(res, "recovery_key") // stays on the backup server (key.show)
+	if t, ok := res["target"].(map[string]any); ok {
+		res["key_id"] = t["key_id"]
+	}
+	return res, nil
 }
 
 func actTargetTest(ctx context.Context, c *connector, cmd Command) (any, error) {
