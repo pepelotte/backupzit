@@ -182,7 +182,28 @@ func TestAPITargetKeyAndCodes(t *testing.T) {
 	if tg, _ := e.store.GetTarget(ctx, second.Target.ID); tg.RecoveryKey != first.RecoveryKey {
 		t.Error("the recovery key was not shared")
 	}
+	// Reading the key: storage role only; the list shows only its ID.
+	view := apiToken(t, admin, "viewer")
+	if code, _ := apiSend(t, e, view, "GET", fmt.Sprintf("/api/v1/targets/%d/recovery-key", first.Target.ID), ""); code != 403 {
+		t.Errorf("viewer read the key: %d", code)
+	}
+	code, out = apiSend(t, e, adm, "GET", fmt.Sprintf("/api/v1/targets/%d/recovery-key", second.Target.ID), "")
+	var rk struct {
+		Key   string `json:"recovery_key"`
+		KeyID string `json:"key_id"`
+	}
+	json.Unmarshal([]byte(out), &rk)
+	if code != 200 || rk.Key != first.RecoveryKey || len(rk.KeyID) != 8 {
+		t.Fatalf("read key: %d %s", code, out)
+	}
+	code, out = apiSend(t, e, view, "GET", "/api/v1/targets", "")
+	if code != 200 || strings.Contains(out, first.RecoveryKey) || strings.Count(out, `"key_id":"`+rk.KeyID+`"`) != 2 {
+		t.Errorf("list: %d %s", code, out)
+	}
 	plain, _ := e.store.CreateTarget(ctx, server.Target{Name: "plain", Kind: "local", URL: t.TempDir()})
+	if code, _ := apiSend(t, e, adm, "GET", fmt.Sprintf("/api/v1/targets/%d/recovery-key", plain), ""); code != 409 {
+		t.Errorf("key of an unencrypted target: %d", code)
+	}
 	for _, body := range []string{
 		fmt.Sprintf(`{"name":"x","kind":"local","url":"/x","recovery_key_from":%d}`, plain),
 		`{"name":"x","kind":"local","url":"/x","recovery_key_from":9999}`,
