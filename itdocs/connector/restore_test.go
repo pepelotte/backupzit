@@ -112,7 +112,7 @@ func (f *restoreConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"facts": map[string]any{"model": "Lenovo ThinkPad T14", "measured": map[string]any{"download_bps": 50e6, "disk_write_bps": 1e9}},
 		"disks": []any{map[string]any{"number": 0, "model": "Samsung PM9A1", "size": 512 * gb, "style": "GPT", "partitions": []any{}},
 			map[string]any{"number": 1, "model": "SanDisk", "size": 32 * gb, "bus": "usb", "partitions": []any{}}}}
-	tech := map[string]any{"id": 12, "hostname": "Technik-PC", "online": true, "os": "windows/amd64", "enroll_label": "itdocs:" + customer + ":" + deviceID}
+	tech := map[string]any{"id": 12, "hostname": "Technik-PC", "online": true, "os": "windows/amd64", "enroll_label": "itdocs:" + customer + ":" + deviceID, "local_ips": []any{"192.168.55.169"}}
 	switch {
 	case p == "/agents":
 		writeJSON(w, 200, []any{stick, tech})
@@ -271,7 +271,7 @@ func TestRestoreFlow(t *testing.T) {
 	// The catalog lists the backup with its disks.
 	cat, err := c.catalog(ctx)
 	devs := cat["devices"].([]map[string]any)
-	if err != nil || len(devs) != 1 || devs[0]["device_id"] != deviceID {
+	if err != nil || len(devs) != 1 || devs[0]["device_id"] != deviceID || devs[0]["online"] != true || devs[0]["ip"] != "192.168.55.169" {
 		t.Fatalf("catalog: %v %v", cat, err)
 	}
 	job := devs[0]["jobs"].([]map[string]any)[0]

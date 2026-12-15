@@ -1095,8 +1095,12 @@ func (c *connector) catalog(ctx context.Context) (map[string]any, error) {
 			dj = append(dj, map[string]any{"job_id": toInt(j["id"]), "name": j["name"], "type": typ, "source_kind": src,
 				"retention": retention, "target_name": tByID[toInt(j["target_id"])]["name"], "runs": jr})
 		}
+		ip := ""
+		if l := strs(a["local_ips"]); len(l) > 0 {
+			ip = l[0]
+		}
 		devices = append(devices, map[string]any{"customer_id": cust, "device_id": device, "device_name": a["hostname"],
-			"os": a["os"], "jobs": dj})
+			"os": a["os"], "online": truthy(a["online"]), "ip": ip, "last_seen": a["last_seen"], "jobs": dj})
 	}
 	sort.Slice(devices, func(i, j int) bool { return str(devices[i]["device_name"]) < str(devices[j]["device_name"]) })
 	return map[string]any{"kind": "catalog", "at": time.Now().UTC().Format(time.RFC3339), "devices": devices}, nil
