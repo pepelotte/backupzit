@@ -71,7 +71,8 @@ jobs:
           sudo apt-get -o DPkg::Lock::Timeout=900 update
           sudo apt-get -o DPkg::Lock::Timeout=900 install -y debootstrap squashfs-tools dosfstools mtools fdisk zstd
           mkdir -p dist
-          sudo bash packaging/restore-stick/build-image.sh "$TAG" bin/stick/backupzit-agent "dist/itdocs-restore-stick-$TAG.img"
+          # The runners' mirror is much faster than archive.ubuntu.com.
+          sudo MIRROR=http://azure.archive.ubuntu.com/ubuntu bash packaging/restore-stick/build-image.sh "$TAG" bin/stick/backupzit-agent "dist/itdocs-restore-stick-$TAG.img"
           sudo chown "$(id -u):$(id -g)" "dist/itdocs-restore-stick-$TAG.img"
           {
             echo "STICK_URL=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/itdocs-restore-stick-$TAG.img"
