@@ -242,7 +242,12 @@ func TestRestoreFlow(t *testing.T) {
 	})}); err == nil || !strings.Contains(err.Error(), "Administratoren") {
 		t.Errorf("member confirmed: %v", err)
 	}
-	res, err = do("restore.start", map[string]any{"plan": plan, "confirm_token": ids.token(nonce, nil)})
+	// A technician (role in the token) of IT Docs, not in this customer's workspace.
+	res, err = do("restore.start", map[string]any{"plan": plan, "confirm_token": ids.token(nonce, func(m map[string]any) {
+		delete(m, "itdocs_workspace_role")
+		delete(m, "itdocs_org")
+		m["email"], m["itdocs_roles"] = "h.faiss@itdocs.de", []any{"itdocs-staff"}
+	})})
 	if err != nil || res["restore_id"] == "" || len(con.restores) != 1 {
 		t.Fatalf("restore.start: %v %v", res, err)
 	}
@@ -259,7 +264,7 @@ func TestRestoreFlow(t *testing.T) {
 	// It runs, then finishes.
 	st, active, _ = c.restoreStatus(ctx)
 	r := st["restores"].([]map[string]any)[0]
-	if !active || r["state"] != "running" || r["confirmed_by"] != "anna@muster.de" || r["progress"].(map[string]any)["bytes_done"] != uint64(40*gb) {
+	if !active || r["state"] != "running" || r["confirmed_by"] != "h.faiss@itdocs.de" || r["progress"].(map[string]any)["bytes_done"] != uint64(40*gb) {
 		t.Fatalf("running: %v", r)
 	}
 	con.runStatus = "success"

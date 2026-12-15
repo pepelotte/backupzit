@@ -569,9 +569,11 @@ func (c *connector) confirmAdmin(ctx context.Context, cmd Command, token, action
 		}
 		return nil, errConfirm
 	}
-	if !cl.adminOf(cmd.CustomerID) {
+	// Restores, VMs and tests: customer admins, and every IT Docs technician
+	// (decision of IT Docs, 15.12.2026). The backup key stays with admins (key.show).
+	if !cl.adminOf(cmd.CustomerID) && !cl.isStaff() {
 		c.log.Warn("confirmation refused: not an admin of the customer", "action", action, "customer", cmd.CustomerID, "user", cl.Sub, "email", cl.Email)
-		return nil, fail("Bestätigen können nur Administratoren dieses Kunden")
+		return nil, fail("Bestätigen können nur Administratoren dieses Kunden und Techniker von IT DOCS")
 	}
 	return cl, nil
 }

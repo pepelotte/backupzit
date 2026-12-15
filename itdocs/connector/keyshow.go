@@ -60,6 +60,18 @@ type confirmClaims struct {
 	// IT Docs technicians made admin of a workspace on the ID server (add-staff.sh
 	// --admin-of; never the platform): "<workspace_id>/<customer_id>".
 	StaffAdminOf []string `json:"itdocs_staff_admin_of"`
+	// Realm roles of the account; the confirmation client maps only itdocs-staff.
+	Roles []string `json:"itdocs_roles"`
+}
+
+// isStaff reports whether the account is an IT Docs technician (role itdocs-staff).
+func (c *confirmClaims) isStaff() bool {
+	for _, r := range c.Roles {
+		if r == "itdocs-staff" {
+			return true
+		}
+	}
+	return false
 }
 
 // adminOf reports whether the account may act as admin of the customer: a customer
