@@ -210,6 +210,9 @@ type Agent struct {
 	VSS bool
 	// InventoryInterval is how often disks are reported (default 15 min).
 	InventoryInterval time.Duration
+	// Facts, if set, describe the machine for management tools; sent with
+	// the inventory (the restore stick sets it).
+	Facts func() json.RawMessage
 
 	mu sync.Mutex
 	// running counts the runs in progress (the console may hand out several
@@ -258,6 +261,9 @@ func (a *Agent) PollOnce(ctx context.Context) (time.Duration, error) {
 		a.cleanupCheckpoints(ctx)
 	}
 	if sendInventory {
+		if a.Facts != nil {
+			req.Facts = a.Facts()
+		}
 		req.Disks = a.diskInventory()
 		req.Hypervisor = a.hypervisorInventory(ctx)
 	}

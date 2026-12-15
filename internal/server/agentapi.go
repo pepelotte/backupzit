@@ -262,6 +262,7 @@ func (s *Server) toAPIRun(ctx context.Context, run *Run) (*api.Run, error) {
 		}
 		ar.KeepOffline = run.KeepOffline
 		ar.NewHardware, ar.DriverPath = run.NewHardware, run.DriverPath
+		ar.ImageLayout = run.ImageLayout
 		if len(run.ImagePartitions) > 0 {
 			ar.ImageIndex = run.ImagePartitions[0] // which disk of the backup
 		}

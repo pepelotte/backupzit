@@ -3,6 +3,7 @@ package server
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,6 +42,8 @@ type apiImagePartition struct {
 	MountPoints []string `json:"mount_points,omitempty"`
 	// Included: the contents were backed up (not only the layout).
 	Included bool `json:"included"`
+	// GPTType is the partition type (GPT disks).
+	GPTType string `json:"gpt_type,omitempty"`
 	// Used is the size of the blocks that held data at the backup.
 	Used uint64 `json:"used,omitempty"`
 	// Folder is the first folder of this volume in the file list, for
@@ -100,7 +103,7 @@ func toAPIImageDisks(run Run) []apiImageDisk {
 	for _, d := range disks {
 		x := apiImageDisk{Index: d.Index, Number: d.Number, Model: d.Model, Size: d.Size, Style: d.Style, Partitions: []apiImagePartition{}}
 		for _, p := range d.Partitions {
-			x.Partitions = append(x.Partitions, apiImagePartition{Number: p.Number, Size: p.Length, FileSystem: p.FileSystem, Label: p.Label,
+			x.Partitions = append(x.Partitions, apiImagePartition{Number: p.Number, Size: p.Length, FileSystem: p.FileSystem, Label: p.Label, GPTType: p.GPTType,
 				MountPoints: p.MountPoints, Included: p.Included, Used: p.StoredBytes, Folder: folder[imaging.PartRef(d.Index, p.Number)]})
 		}
 		out = append(out, x)
@@ -301,6 +304,10 @@ type apiDiskRestoreRequest struct {
 	TargetDisk  *int   `json:"target_disk"`
 	KeepOffline bool   `json:"keep_offline"`
 	DriverPath  string `json:"driver_path"`
+	// Layout writes the partitions in another order or size, adds new
+	// empty ones or overwrites single partitions (imaging.Layout). Only
+	// agents that announce "image-layout" can do it.
+	Layout json.RawMessage `json:"layout,omitempty"`
 
 	// Linux system backups: the target device, e.g. /dev/sdb.
 	Device string `json:"device"`
@@ -353,7 +360,7 @@ func (s *Server) registerAPIImage(mux *http.ServeMux) {
 				}
 			}
 			rid, err = s.store.QueueImageRestore(r.Context(), id, req.AgentID, ImageRestoreOptions{TargetDisk: *req.TargetDisk, Image: img,
-				KeepOffline: req.KeepOffline, NewHardware: req.NewHardware, DriverPath: req.DriverPath})
+				KeepOffline: req.KeepOffline, NewHardware: req.NewHardware, DriverPath: req.DriverPath, Layout: req.Layout})
 			if err == nil {
 				s.audit(r, "restore.image", "run #%d from backup #%d (disk %d of the backup) to disk %d on agent %d", rid, id, img, *req.TargetDisk, req.AgentID)
 			}

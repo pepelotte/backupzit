@@ -24,7 +24,15 @@ type recoveryConfig struct {
 	Server      string `json:"server"`
 	Token       string `json:"token"`
 	Fingerprint string `json:"fingerprint"`
+	// Kind "itdocs-restore-stick": an itdocs restore stick (restore.json on
+	// its RCONFIG partition) with its number and label.
+	Kind    string `json:"kind,omitempty"`
+	StickID string `json:"stick_id,omitempty"`
+	Label   string `json:"label,omitempty"`
 }
+
+// restoreStick tells whether this is an itdocs restore stick.
+func (c recoveryConfig) restoreStick() bool { return c.Kind == "itdocs-restore-stick" }
 
 func findRecoveryConfig() (recoveryConfig, string) {
 	var candidates []string
@@ -34,7 +42,7 @@ func findRecoveryConfig() (recoveryConfig, string) {
 		}
 	} else {
 		// The Linux recovery ISO (live medium) and other mounted media.
-		for _, pat := range []string{"/run/live/medium/backupzit/recovery.json", "/mnt/*/backupzit/recovery.json",
+		for _, pat := range []string{stickConfigPath, "/run/live/medium/backupzit/recovery.json", "/mnt/*/backupzit/recovery.json",
 			"/media/*/backupzit/recovery.json", "/media/*/*/backupzit/recovery.json"} {
 			m, _ := filepath.Glob(pat)
 			candidates = append(candidates, m...)
@@ -104,16 +112,28 @@ func cmdRecovery(ctx context.Context, args []string) error {
 
 	var cfg *agent.Config
 	var err error
+	stickStatus(c, "", "connecting", "")
 	for attempt := 1; ; attempt++ {
 		cfg, err = agent.EnrollRecovery(ctx, c.Server, c.Token, c.Fingerprint, version)
 		if err == nil {
 			break
 		}
 		fmt.Printf("connecting to %s failed: %v\n", c.Server, err)
-		if attempt >= 30 || strings.Contains(err.Error(), "token") || strings.Contains(err.Error(), "fingerprint") {
+		if strings.Contains(err.Error(), "token") || strings.Contains(err.Error(), "fingerprint") {
+			stickStatus(c, "", "refused", err.Error())
 			return err
 		}
-		time.Sleep(5 * time.Second) // network may still be starting
+		// A restore stick waits for a network as long as it takes (a cable
+		// or a USB network adapter may come later).
+		if attempt >= 30 && !c.restoreStick() {
+			return err
+		}
+		stickStatus(c, "", "no_network", err.Error())
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second): // network may still be starting
+		}
 	}
 	host, _ := os.Hostname()
 	fmt.Printf("connected to %s as %s\n\n", c.Server, host)
@@ -128,6 +148,12 @@ func cmdRecovery(ctx context.Context, args []string) error {
 	a := agent.New(cfg, slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})), version)
 	a.VSS = false
 	a.InventoryInterval = time.Minute
+	if c.restoreStick() {
+		code := pairingCode(cfg.AgentUUID)
+		fmt.Println("Kennwort für die Wiederherstellung:", code)
+		stickStatus(c, code, "connected", "")
+		a.Facts = machineFacts
+	}
 	a.Run(ctx)
 	return nil
 }

@@ -94,9 +94,22 @@ func (a *Agent) imageRestore(ctx context.Context, run api.Run) api.RunResult {
 	if err != nil {
 		return failed(err)
 	}
-	st, err := imaging.Restore(ctx, r, sn, imaging.RestoreOptions{Image: run.ImageIndex, TargetDisk: run.TargetDisk, KeepOffline: run.KeepOffline})
+	var layout *imaging.Layout
+	if len(run.ImageLayout) > 0 && string(run.ImageLayout) != "null" {
+		layout = &imaging.Layout{}
+		if err := json.Unmarshal(run.ImageLayout, layout); err != nil {
+			return failed(fmt.Errorf("partition layout: %w", err))
+		}
+	}
+	st, err := imaging.Restore(ctx, r, sn, imaging.RestoreOptions{Image: run.ImageIndex, TargetDisk: run.TargetDisk, KeepOffline: run.KeepOffline,
+		Layout:   layout,
+		Progress: func(done, total uint64) { a.progress(ctx, done, total, 0) },
+		Log:      func(s string) { a.log.Info("image restore", "run", run.ID, "step", s) }})
 	if err != nil {
 		return failed(err)
+	}
+	if layout != nil && layout.Reboot {
+		defer a.rebootLater()
 	}
 	stats, _ := json.Marshal(st)
 	msg := fmt.Sprintf("Wrote %d partitions to disk %d", st.Partitions, run.TargetDisk)

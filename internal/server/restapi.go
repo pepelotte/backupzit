@@ -209,6 +209,9 @@ type apiAgent struct {
 	Disks []apiDisk `json:"disks,omitempty"`
 	// EnrollLabel is the label of the enrollment code the agent used.
 	EnrollLabel string `json:"enroll_label,omitempty"`
+	// UUID identifies the agent; Facts describe its machine (as reported).
+	UUID  string          `json:"uuid"`
+	Facts json.RawMessage `json:"facts,omitempty"`
 }
 
 type apiJob struct {
@@ -272,7 +275,8 @@ type apiRun struct {
 
 func toAPIAgent(a Agent) apiAgent {
 	return apiAgent{ID: a.ID, Hostname: a.Hostname, OS: a.OS + "/" + a.Arch, Version: a.Version, Online: a.Online(), LastSeen: a.LastSeen,
-		Recovery: a.Recovery, LocalIPs: a.LocalIPs, SeenFrom: a.RemoteAddr, Enrolled: a.EnrolledAt, MaxRuns: max(a.MaxRuns, 1), EnrollLabel: a.EnrollLabel}
+		Recovery: a.Recovery, LocalIPs: a.LocalIPs, SeenFrom: a.RemoteAddr, Enrolled: a.EnrolledAt, MaxRuns: max(a.MaxRuns, 1), EnrollLabel: a.EnrollLabel,
+		UUID: a.UUID, Facts: a.Facts}
 }
 
 func toAPIJob(j Job) apiJob {

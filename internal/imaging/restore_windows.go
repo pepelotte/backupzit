@@ -29,6 +29,11 @@ type RestoreOptions struct {
 	// otherwise assign new disk and partition IDs to resolve the duplicate
 	// and the restored system would no longer boot.
 	KeepOffline bool
+	// Layout (another partition order or size) is only written by the
+	// Linux restore stick.
+	Layout *Layout
+	// Log receives the steps (Linux restore stick).
+	Log func(string)
 }
 
 // RestoreStats summarises an image restore.
@@ -44,6 +49,9 @@ type RestoreStats struct {
 func Restore(ctx context.Context, r *repo.Repository, sn *repo.Snapshot, opts RestoreOptions) (*RestoreStats, error) {
 	if opts.Image < 0 || opts.Image >= len(sn.Images) {
 		return nil, fmt.Errorf("snapshot %s has no disk image %d", sn.ID.Short(), opts.Image)
+	}
+	if opts.Layout != nil {
+		return nil, errors.New("a changed partition layout is written by the restore stick only")
 	}
 	img := &sn.Images[opts.Image]
 	start := time.Now()

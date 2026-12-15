@@ -79,6 +79,9 @@ type PollRequest struct {
 	// Hypervisor is the Proxmox VE inventory (JSON pve.Inventory) of an agent
 	// on a Proxmox node, sent like Disks.
 	Hypervisor json.RawMessage `json:"hypervisor,omitempty"`
+	// Facts describe the machine for management tools (JSON object: model,
+	// vendor, firmware, network, ram_bytes …), sent like Disks.
+	Facts json.RawMessage `json:"facts,omitempty"`
 	// Time is the agent's clock in unix milliseconds when it sent the poll
 	// (0.44.0 and newer); the console warns when it is off.
 	Time int64 `json:"time,omitempty"`
@@ -213,6 +216,9 @@ type Run struct {
 	// DriverPath lists extra driver folders (separated by ;).
 	NewHardware bool   `json:"new_hardware,omitempty"`
 	DriverPath  string `json:"driver_path,omitempty"`
+	// ImageLayout writes the partitions in another order or size than in
+	// the backup (JSON imaging.Layout); empty = as in the backup.
+	ImageLayout json.RawMessage `json:"image_layout,omitempty"`
 
 	// Image file restore: partition to read; Includes lists paths inside it
 	// (`\Users\ana`) and RestoreTarget the folder ("" = original location).

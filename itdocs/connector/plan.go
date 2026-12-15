@@ -305,6 +305,29 @@ func planJobs(p *restorePlan, src []imagePartition, disks []targetDisk) ([]resto
 					}
 				}
 			}
+			// A partition that shrinks is written at its old size first, then
+			// made smaller: its old size must fit from its new start.
+			restLen := td.Size - fixed - layoutSlack
+			off := uint64(mib)
+			for _, lp := range job.Layout.Partitions {
+				var orig uint64
+				for _, s := range src {
+					if lp.Source > 0 && s.Disk == srcDisk && s.Number == lp.Source {
+						orig = s.Size
+					}
+				}
+				length := lp.SizeBytes
+				switch {
+				case lp.Grow:
+					length = restLen
+				case length == 0:
+					length = alignUp(orig)
+				}
+				if lp.Source > 0 && length < orig && off+alignUp(orig)+mib > td.Size {
+					return nil, fail("Zum Verkleinern braucht Platte %d vorübergehend Platz für die alte Größe der Partition (%s ab ihrem Anfang)", d.TargetDisk, humanGB(orig))
+				}
+				off += length
+			}
 			job.SourceDisk = srcDisk
 			jobs = append(jobs, job)
 		}
@@ -337,8 +360,8 @@ func planJobs(p *restorePlan, src []imagePartition, disks []targetDisk) ([]resto
 				return nil, fail("Eine Partition ist zweimal zugeordnet")
 			}
 			used[pr.Source], seen[pr.Target] = true, true
-			if size < minSize(sp) {
-				return nil, fail("%s passt nicht in Partition %d (mind. %s)", partName(sp), pr.Target.Partition, humanGB(minSize(sp)))
+			if size < sp.Size {
+				return nil, fail("%s passt nicht in Partition %d (mind. %s, so groß wie im Backup)", partName(sp), pr.Target.Partition, humanGB(sp.Size))
 			}
 			i, ok := byTarget[pr.Target.Disk]
 			if !ok {
