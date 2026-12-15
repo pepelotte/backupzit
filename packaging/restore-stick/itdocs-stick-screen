@@ -1,0 +1,85 @@
+#!/bin/bash
+# The screen of the IT DOCS restore stick (tty1): stick, connection, the
+# password (Kennwort) to compare in the app, and a few keys for networks
+# and drivers. The agent writes its state to /run/itdocs/status.json.
+set -uo pipefail
+export LANG=de_DE.UTF-8 TERM=linux
+setfont /usr/share/consolefonts/Lat15-TerminusBold28x14.psf.gz 2>/dev/null || true
+STATUS=/run/itdocs/status.json
+B=$'\e[1m'; N=$'\e[0m'; G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; C=$'\e[36m'
+
+nics() { # network interfaces except loopback and virtual ones
+    for d in /sys/class/net/*; do
+        n=${d##*/}
+        [ "$n" = lo ] && continue
+        [ -e "$d/device" ] || continue
+        echo "$n"
+    done
+}
+
+show() {
+    local label code state detail ip dev kind
+    label=$(jq -r '.label // ""' "$STATUS" 2>/dev/null)
+    code=$(jq -r '.pairing_code // ""' "$STATUS" 2>/dev/null)
+    state=$(jq -r '.state // "starting"' "$STATUS" 2>/dev/null)
+    detail=$(jq -r '.detail // ""' "$STATUS" 2>/dev/null)
+    read -r dev ip < <(ip -o route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++){if($i=="dev")d=$(i+1); if($i=="src")s=$(i+1)}} END{print d, s}')
+    kind=Kabel; [ -n "${dev:-}" ] && [ -e "/sys/class/net/$dev/wireless" ] && kind=WLAN
+    printf '\e[H\e[2J'
+    printf '\n   %sIT DOCS Restore-Stick%s   %s\n\n' "$B" "$N" "${label:-}"
+    if [ "$state" = connected ] && [ -n "$code" ]; then
+        printf '   %s● Verbunden mit IT DOCS%s   (%s, %s)\n\n' "$G" "$N" "$kind" "${ip:-?}"
+        printf '   Kennwort für die Wiederherstellung:\n\n'
+        printf '        %s%s%s\n\n' "$B$C" "$code" "$N"
+        printf '   In der App unter „Wiederherstellung“ dieses Gerät wählen und das Kennwort vergleichen.\n'
+        printf '   Das Gerät bleibt eingeschaltet, bis die Wiederherstellung fertig ist.\n'
+    elif [ -z "$(nics)" ]; then
+        printf '   %s● Keine Netzwerkkarte gefunden%s\n\n' "$R" "$N"
+        printf '   Einen USB-Netzwerkadapter einstecken, das genügt, ohne Neustart.\n'
+        printf '   Oder mit [T] Treiber (Firmware) von einem USB-Stick laden.\n'
+        printf '   Hersteller-IDs der Geräte (für den Support):\n'
+        lspci -nn 2>/dev/null | grep -Ei 'network|ethernet' | sed 's/^/     /' | head -4
+    elif [ -z "${ip:-}" ]; then
+        printf '   %s● Kein Netzwerk%s\n\n' "$Y" "$N"
+        printf '   Netzwerkkabel oder USB-Netzwerkadapter einstecken genügt, ohne Neustart.\n'
+        printf '   [W] WLAN wählen   [I] feste IP-Adresse\n'
+    else
+        printf '   %s● Verbindung zu IT DOCS wird aufgebaut …%s   (%s, %s)\n' "$Y" "$N" "$kind" "$ip"
+        [ "$state" = refused ] && printf '\n   %sDer Stick wurde abgelehnt:%s %s\n   Bitte einen neuen Stick erstellen.\n' "$R" "$N" "$detail"
+    fi
+    printf '\n\n   [W] WLAN   [I] feste IP   [T] Treiber laden   [N] Neu starten   [A] Ausschalten\n'
+}
+
+load_drivers() {
+    printf '\n   Suche Firmware auf USB-Sticks …\n'
+    local found=0 m
+    mkdir -p /run/itdocs/usb
+    for dev in $(lsblk -rpno NAME,TRAN,TYPE | awk '$2=="usb"{print $1}'); do
+        for p in "$dev" $(lsblk -rpno NAME "$dev" | tail -n +2); do
+            m=/run/itdocs/usb/${p##*/}; mkdir -p "$m"
+            mount -o ro "$p" "$m" 2>/dev/null || continue
+            if [ -d "$m/firmware" ]; then cp -rn "$m/firmware/." /lib/firmware/ && found=1; fi
+            umount "$m"
+        done
+    done
+    if [ $found = 1 ]; then
+        udevadm trigger --subsystem-match=net --subsystem-match=pci --subsystem-match=usb --action=add
+        printf '   Firmware geladen.\n'
+    else
+        printf '   Keine Firmware gefunden (Ordner „firmware“ auf einem USB-Stick).\n'
+    fi
+    sleep 3
+}
+
+while true; do
+    show
+    if read -rsn1 -t 2 key; then
+        case "${key,,}" in
+            w) nmtui-connect ;;
+            i) nmtui-edit ;;
+            t) load_drivers ;;
+            n) printf '\n   Neu starten? [j/N] '; read -rsn1 a; [ "${a,,}" = j ] && systemctl reboot ;;
+            a) printf '\n   Ausschalten? [j/N] '; read -rsn1 a; [ "${a,,}" = j ] && systemctl poweroff ;;
+        esac
+    fi
+done

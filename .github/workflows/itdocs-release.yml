@@ -53,6 +53,31 @@ jobs:
           echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
       - name: Test
         run: go test -count=1 -timeout 50m ./internal/server/...
+      - name: Build the agent (restore stick) and check the Windows build
+        env:
+          BASE: ${{ steps.v.outputs.base }}
+          SUFFIX: ${{ steps.v.outputs.suffix }}
+        run: |
+          go vet ./internal/imaging/ ./cmd/backupzit-agent/
+          GOOS=windows go vet ./internal/imaging/ ./cmd/backupzit-agent/
+          mkdir -p bin/stick
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$BASE+$SUFFIX" \
+            -o bin/stick/backupzit-agent ./cmd/backupzit-agent
+          GOOS=windows go build -o /dev/null ./cmd/backupzit-agent
+      - name: Build the restore stick image
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          sudo apt-get -o DPkg::Lock::Timeout=900 update
+          sudo apt-get -o DPkg::Lock::Timeout=900 install -y debootstrap squashfs-tools dosfstools mtools fdisk zstd
+          mkdir -p dist
+          sudo bash packaging/restore-stick/build-image.sh "$TAG" bin/stick/backupzit-agent "dist/itdocs-restore-stick-$TAG.img"
+          sudo chown "$(id -u):$(id -g)" "dist/itdocs-restore-stick-$TAG.img"
+          {
+            echo "STICK_URL=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/itdocs-restore-stick-$TAG.img"
+            echo "STICK_SHA256=$(sha256sum "dist/itdocs-restore-stick-$TAG.img" | cut -d' ' -f1)"
+            echo "STICK_SIZE=$(stat -c %s "dist/itdocs-restore-stick-$TAG.img")"
+          } >> "$GITHUB_ENV"
       - name: Build packages
         env:
           BASE: ${{ steps.v.outputs.base }}
@@ -78,4 +103,4 @@ jobs:
           EOF
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "BackupZit $BASE (itdocs ${TAG##*-itdocs.})" --notes-file notes.md \
-            dist/backupzit-server* dist/backupzit-connector* dist/SHA256SUMS
+            dist/backupzit-server* dist/backupzit-connector* dist/itdocs-restore-stick-* dist/SHA256SUMS

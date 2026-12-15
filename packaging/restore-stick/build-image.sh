@@ -1,0 +1,105 @@
+#!/bin/bash
+# Builds the itdocs restore stick: a small Ubuntu 24.04 live system (HWE
+# kernel, UEFI with Secure Boot through Ubuntu's signed shim and GRUB) that
+# starts the BackupZit agent in recovery mode. The management agent writes
+# the image to a USB stick and puts restore.json on its RCONFIG partition.
+#
+#   sudo ./build-image.sh <version> <backupzit-agent (linux/amd64)> <output.img>
+#
+# Runs on Ubuntu 24.04 with: debootstrap squashfs-tools dosfstools mtools fdisk
+# Partitions of the image (GPT):
+#   1 RESTORE  FAT32  EFI system partition: shim, GRUB, kernel, initrd, squashfs
+#   2 RCONFIG  FAT32  16 MiB, restore.json (written by the management agent)
+set -euo pipefail
+VERSION=${1:?usage: build-image.sh <version> <agent binary> <output.img>}
+AGENT=$(realpath "${2:?agent binary}")
+OUT=$(realpath -m "${3:?output image}")
+SRC=$(cd "$(dirname "$0")" && pwd)
+WORK=${WORK:-/var/tmp/itdocs-stick}
+SUITE=noble
+MIRROR=${MIRROR:-http://archive.ubuntu.com/ubuntu}
+
+rm -rf "$WORK" && mkdir -p "$WORK"
+ROOT=$WORK/root
+debootstrap --variant=minbase --components=main,restricted,universe,multiverse "$SUITE" "$ROOT" "$MIRROR"
+cat > "$ROOT/etc/apt/sources.list" <<SRC
+deb $MIRROR $SUITE main restricted universe multiverse
+deb $MIRROR $SUITE-updates main restricted universe multiverse
+deb http://security.ubuntu.com/ubuntu $SUITE-security main restricted universe multiverse
+SRC
+mount --bind /dev "$ROOT/dev"; mount -t proc proc "$ROOT/proc"; mount -t sysfs sys "$ROOT/sys"
+trap 'umount -l "$ROOT/dev" "$ROOT/proc" "$ROOT/sys" 2>/dev/null || true' EXIT
+chroot "$ROOT" /bin/bash -euo pipefail <<'CHROOT'
+export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+apt-get -o DPkg::Lock::Timeout=900 update
+apt-get -o DPkg::Lock::Timeout=900 install -y --no-install-recommends \
+    linux-generic-hwe-24.04 casper initramfs-tools systemd-sysv udev kmod \
+    linux-firmware wireless-regdb iw wpasupplicant network-manager \
+    ntfs-3g libhivex-bin libwin-hivex-perl fdisk gdisk util-linux dosfstools parted \
+    ca-certificates iproute2 iputils-ping pciutils usbutils jq kbd console-setup locales less
+locale-gen de_DE.UTF-8
+echo 'LANG=de_DE.UTF-8' > /etc/default/locale
+printf 'XKBLAYOUT="de"\nXKBMODEL="pc105"\n' > /etc/default/keyboard
+echo restore-stick > /etc/hostname
+# NetworkManager manages every interface, including USB adapters plugged in later.
+printf '[keyfile]\nunmanaged-devices=none\n' > /etc/NetworkManager/conf.d/10-all.conf
+systemctl enable NetworkManager
+systemctl mask apt-daily.timer apt-daily-upgrade.timer motd-news.timer 2>/dev/null || true
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+CHROOT
+
+install -m 0755 "$AGENT" "$ROOT/usr/local/bin/backupzit-agent"
+install -m 0755 "$SRC/itdocs-stick-screen" "$ROOT/usr/local/bin/itdocs-stick-screen"
+install -m 0755 "$SRC/itdocs-rconfig" "$ROOT/usr/local/bin/itdocs-rconfig"
+install -m 0644 "$SRC"/systemd/*.service "$ROOT/etc/systemd/system/"
+chroot "$ROOT" systemctl enable itdocs-rconfig.service backupzit-restore.service itdocs-stick-screen.service
+chroot "$ROOT" systemctl mask getty@tty1.service
+echo "$VERSION" > "$ROOT/etc/itdocs-restore-stick"
+
+# Live medium: kernel, initrd and the compressed root.
+MED=$WORK/medium && mkdir -p "$MED/casper" "$MED/EFI/BOOT" "$MED/EFI/ubuntu"
+KVER=$(find "$ROOT/lib/modules" -mindepth 1 -maxdepth 1 -printf "%f\n" | sort -V | tail -1)
+chroot "$ROOT" update-initramfs -c -k "$KVER" >/dev/null 2>&1 || chroot "$ROOT" update-initramfs -u -k "$KVER"
+cp "$ROOT/boot/vmlinuz-$KVER" "$MED/casper/vmlinuz"
+cp "$ROOT/boot/initrd.img-$KVER" "$MED/casper/initrd"
+umount -l "$ROOT/dev" "$ROOT/proc" "$ROOT/sys"; trap - EXIT
+mksquashfs "$ROOT" "$MED/casper/filesystem.squashfs" -comp zstd -Xcompression-level 15 -e boot -noappend -quiet
+# Signed boot chain from Ubuntu (Secure Boot).
+apt-get -o DPkg::Lock::Timeout=900 download shim-signed grub-efi-amd64-signed >/dev/null
+for d in shim-signed_*.deb grub-efi-amd64-signed_*.deb; do dpkg-deb -x "$d" "$WORK/efi"; done
+rm -f shim-signed_*.deb grub-efi-amd64-signed_*.deb
+cp "$WORK/efi/usr/lib/shim/shimx64.efi.signed.latest" "$MED/EFI/BOOT/BOOTX64.EFI" 2>/dev/null || \
+    cp "$WORK/efi/usr/lib/shim/shimx64.efi.signed" "$MED/EFI/BOOT/BOOTX64.EFI"
+cp "$WORK/efi/usr/lib/shim/mmx64.efi" "$MED/EFI/BOOT/mmx64.efi"
+cp "$WORK/efi/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" "$MED/EFI/BOOT/grubx64.efi"
+for d in "$MED/EFI/BOOT" "$MED/EFI/ubuntu"; do
+    cat > "$d/grub.cfg" <<'GRUB'
+set timeout=2
+set default=0
+menuentry "IT DOCS Restore-Stick" {
+    search --no-floppy --set=root --label RESTORE
+    linux /casper/vmlinuz boot=casper quiet splash noprompt fsck.mode=skip ---
+    initrd /casper/initrd
+}
+GRUB
+done
+
+# The image: room for the medium plus 10 %, then RCONFIG.
+SIZE_MB=$(( $(du -sm "$MED" | cut -f1) * 11 / 10 + 64 ))
+rm -f "$OUT"
+truncate -s $(( (SIZE_MB + 16 + 2) * 1024 * 1024 )) "$OUT"
+sfdisk -q "$OUT" <<PART
+label: gpt
+start=2048, size=$(( SIZE_MB * 2048 )), type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="RESTORE"
+size=$(( 16 * 2048 )), type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="RCONFIG"
+PART
+P1=$(( 2048 * 512 )); P2=$(( (2048 + SIZE_MB * 2048) * 512 ))
+mkfs.vfat -F 32 -n RESTORE --offset 2048 "$OUT" $(( SIZE_MB * 1024 )) >/dev/null
+mkfs.vfat -F 16 -n RCONFIG --offset $(( 2048 + SIZE_MB * 2048 )) "$OUT" $(( 16 * 1024 )) >/dev/null
+export MTOOLS_SKIP_CHECK=1
+mcopy -s -i "$OUT@@$P1" "$MED"/* ::/
+echo "Diese Partition beschreibt der Management-Agent (restore.json)." > "$WORK/LIESMICH.txt"
+mcopy -i "$OUT@@$P2" "$WORK/LIESMICH.txt" ::/
+rm -rf "$WORK"
+ls -l "$OUT"

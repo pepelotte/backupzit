@@ -1,0 +1,15 @@
+#!/bin/bash
+# Mounts the RCONFIG partition of the restore stick read-only, so the agent
+# finds restore.json at /run/itdocs/rconfig/restore.json.
+set -euo pipefail
+mkdir -p /run/itdocs/rconfig
+for _ in $(seq 1 30); do
+    dev=$(blkid -L RCONFIG 2>/dev/null || true)
+    if [ -n "$dev" ]; then
+        mountpoint -q /run/itdocs/rconfig || mount -o ro,uid=0,gid=0,fmask=0077,dmask=0077 "$dev" /run/itdocs/rconfig
+        exit 0
+    fi
+    sleep 1
+done
+echo "RCONFIG partition not found" >&2
+exit 1

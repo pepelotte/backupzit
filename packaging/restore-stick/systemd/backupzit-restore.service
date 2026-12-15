@@ -1,0 +1,13 @@
+[Unit]
+Description=IT DOCS restore stick: BackupZit agent in recovery mode
+After=itdocs-rconfig.service NetworkManager.service
+Requires=itdocs-rconfig.service
+
+[Service]
+ExecStart=/usr/local/bin/backupzit-agent recovery
+Restart=always
+RestartSec=5
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

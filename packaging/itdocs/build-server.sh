@@ -28,9 +28,12 @@ for fmt in deb rpm; do
 done
 # The connector between the itdocs platform and this console.
 (cd itdocs/connector && go vet ./... && go test -count=1 ./... && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o ../../bin/linux/backupzit-connector .)
+    CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH go build -trimpath -ldflags "-s -w -X main.version=$VERSION \
+        -X main.stickImageURL=${STICK_URL:-} -X main.stickImageSHA256=${STICK_SHA256:-} -X main.stickImageSize=${STICK_SIZE:-}" \
+        -o ../../bin/linux/backupzit-connector .)
 for fmt in deb rpm; do
     $NFPM package --config itdocs/connector/packaging/nfpm.yaml --packager "$fmt" --target dist/
 done
-(cd dist && sha256sum backupzit-server* backupzit-connector* > SHA256SUMS)
+(cd dist && sha256sum backupzit-server* backupzit-connector* itdocs-restore-stick-* > SHA256SUMS 2>/dev/null || \
+    sha256sum backupzit-server* backupzit-connector* > SHA256SUMS)
 ls -l dist/

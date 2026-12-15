@@ -15,12 +15,17 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
 )
 
 var version = "dev"
+
+// The restore stick image of the same release (set at build time); the
+// configuration's restore_stick overrides it.
+var stickImageURL, stickImageSHA256, stickImageSize string
 
 type connector struct {
 	cfg *Config
@@ -70,6 +75,10 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "backupzit-connector:", err)
 		os.Exit(1)
+	}
+	if cfg.RestoreStick.ImageURL == "" && stickImageURL != "" {
+		cfg.RestoreStick.ImageURL, cfg.RestoreStick.SHA256 = stickImageURL, stickImageSHA256
+		cfg.RestoreStick.SizeBytes, _ = strconv.ParseInt(stickImageSize, 10, 64)
 	}
 	c := newConnector(cfg, log)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

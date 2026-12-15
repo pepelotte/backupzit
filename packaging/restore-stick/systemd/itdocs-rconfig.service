@@ -1,0 +1,12 @@
+[Unit]
+Description=IT DOCS restore stick: configuration partition
+After=systemd-udev-settle.service local-fs.target
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/itdocs-rconfig
+
+[Install]
+WantedBy=multi-user.target
