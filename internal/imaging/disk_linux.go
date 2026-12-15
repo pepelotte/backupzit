@@ -483,7 +483,8 @@ func (w *diskWriter) writePart(p *repo.PartitionImage, offset, limit uint64) err
 		return fmt.Errorf("open %s: %w", w.dev, err)
 	}
 	defer f.Close()
-	ids, err := w.r.LoadBlockMap(w.ctx, p)
+	var ids []repo.ID
+	err = w.retry(func() (e error) { ids, e = w.r.LoadBlockMap(w.ctx, p); return })
 	if err != nil {
 		return fmt.Errorf("partition %d: %w", p.Number, err)
 	}
@@ -494,7 +495,8 @@ func (w *diskWriter) writePart(p *repo.PartitionImage, offset, limit uint64) err
 		if id.IsNull() || uint64(b)*uint64(p.BlockSize) >= limit {
 			continue
 		}
-		data, err := w.r.LoadBlob(w.ctx, repo.DataBlob, id)
+		var data []byte
+		err := w.retry(func() (e error) { data, e = w.r.LoadBlob(w.ctx, repo.DataBlob, id); return })
 		if err != nil {
 			return fmt.Errorf("partition %d block %d: %w", p.Number, b, err)
 		}
@@ -620,4 +622,40 @@ func run(ctx context.Context, stdin *strings.Reader, name string, args ...string
 
 func humanSize(n uint64) string {
 	return strconv.FormatFloat(float64(n)/1e9, 'f', 1, 64) + " GB"
+}
+
+// retryFor is how long a restore waits for the backup storage to be
+// reachable again (a cable pulled, Wi-Fi gone, the line down).
+var retryFor = 2 * time.Hour
+
+// retry runs load until it works; on a network error it waits and tries
+// again at the same place, so the restore goes on where it stopped. Errors
+// of the data itself ("… blob <id>: …") are not retried.
+func (w *diskWriter) retry(load func() error) error {
+	wait, deadline, told := 5*time.Second, time.Time{}, false
+	for {
+		err := load()
+		if err == nil || w.ctx.Err() != nil || strings.Contains(err.Error(), " blob ") {
+			if err == nil && told {
+				w.log("Verbindung wieder da, es geht weiter")
+			}
+			return err
+		}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(retryFor)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("backup storage unreachable for %s: %w", retryFor, err)
+		}
+		if !told {
+			w.log("Verbindung unterbrochen, warte: %v", err)
+			told = true
+		}
+		select {
+		case <-w.ctx.Done():
+			return w.ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, time.Minute)
+	}
 }

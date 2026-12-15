@@ -1063,11 +1063,14 @@ func (s *Store) FinishRun(ctx context.Context, agentID, runID int64, res api.Run
 }
 
 // FailStaleRuns marks running runs as failed when their agent stopped polling.
+// An image restore from recovery media waits up to 2 hours for a lost
+// network and then goes on where it stopped, so it is not failed before.
 func (s *Store) FailStaleRuns(ctx context.Context, after time.Duration) (int64, error) {
 	ct, err := s.db.Exec(ctx, `UPDATE runs r SET status='failed', finished_at=now(),
 		message='agent stopped responding while the run was in progress'
 		FROM agents a WHERE a.id=r.agent_id AND r.status='running'
-		AND (a.last_seen_at IS NULL OR a.last_seen_at < now() - make_interval(secs => $1))`, after.Seconds())
+		AND (a.last_seen_at IS NULL OR a.last_seen_at < now() - make_interval(secs => $1))
+		AND NOT (r.kind='image-restore' AND a.recovery AND a.last_seen_at > now() - interval '2 hours')`, after.Seconds())
 	if err != nil {
 		return 0, err
 	}
