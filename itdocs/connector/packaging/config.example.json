@@ -18,6 +18,11 @@
     "bucket": "itdocs-bz-backups",
     "lock_days": 30
   },
+  "restore_stick": {
+    "image_url": "",
+    "sha256": "",
+    "size_bytes": 0
+  },
   "poll_seconds": 5,
   "status_seconds": 60,
   "run_days": 90

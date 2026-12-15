@@ -197,6 +197,8 @@ type Command struct {
 	DeviceID   string          `json:"device_id,omitempty"`
 	Action     string          `json:"action"`
 	Params     json.RawMessage `json:"params"`
+	// RequestedBy is the e-mail address of the user, as the app reports it.
+	RequestedBy string `json:"requested_by,omitempty"`
 }
 
 func (p *platform) claim(ctx context.Context, limit int) ([]Command, error) {

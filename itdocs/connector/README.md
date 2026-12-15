@@ -57,14 +57,34 @@ Der Kundenschlüssel bleibt in BackupZit und geht nicht an die Plattform. Die Pl
 - **`key.show`** (Backup-Schlüssel für Kunden-Admins): `{"id_token", "public_key"}`. Der Connector prüft das ID-Token der Bestätigung selbst (Client `itdocs-confirm` am ID-Server `login.itdocs.ai`: Signatur, zweiter Faktor höchstens 5 Minuten vorher eingegeben (Ausstellung des Tokens), `nonce` = Aktion `backup.key.show` + Kunde + SHA-256 des Browser-Schlüssels, nur einmal), außerdem `itdocs_workspace_role = customer_admin` und `customer_id` der Organisation = Kunde des Auftrags, oder ein Techniker mit `itdocs_staff_admin_of` für diesen Kunden (nur am ID-Server gesetzt: `add-staff.sh --admin-of`). Dann liest er den Schlüssel des Cloud-Speichers und gibt ihn **nur verschlüsselt** für den Browser zurück (RSA-OAEP-256). `target.provision` und `target.create` liefern keinen Schlüssel mehr, nur `key_id`.
 - **`recovery.code`**: `recovery.json` für den Wiederherstellungsstick, standardmäßig 24 Stunden gültig, für mehrere Starts; `recovery.revoke` widerruft die Codes des Kunden (oder eines Geräts).
 
-## Zweite Quelle: Workspace-App (nur `key.show`)
+## Wiederherstellung aus den Apps (Restore-Sticks)
+
+Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
+
+- **Sticks:** `stick.create` (Nummer je Kunde, `RESTORE-<n>`), `stick.revoke`, `stick.extend`,
+  `stick.media` und `stick.progress` (nur Management-Plattform). `stick.media` legt einen
+  Anmeldecode mit der Bezeichnung `itdocs:<kunde>:stick:<stick_id>` an (30 Tage, mehrfach) und gibt
+  ihn in `restore.json` (`config_b64`) mit dem Abbild aus `restore_stick` zurück. Läuft der Stick ab
+  oder wird gesperrt, widerruft der Connector die Codes.
+- **Geräte vom Stick** (`restore_agents`): Recovery-Agenten mit dieser Bezeichnung. Das Kennwort
+  am Bildschirm ist aus der Agent-UUID abgeleitet (`pairingCode`).
+- **`restore.start`:** Plan als Text, Bestätigung `backup.restore` + Kunde + SHA-256 des Plans,
+  nur Admins des Kunden. Der Connector prüft den Plan gegen Backup und Zielgerät und legt je
+  Zielplatte einen Lauf an (`POST /runs/{id}/restore-disk` mit `layout`).
+- **Stand:** `kind = restore` (jede Minute, alle 5 s solange etwas läuft) und `kind = catalog`
+  (alle 5 Minuten) an beide Apps. Zustand in `<state_dir>/restore-state.json`.
+- VM, Tests und Notfall-Gateway antworten bis zum Notfall-Host mit „Notfall-Host noch nicht
+  verbunden“.
+
+## Zweite Quelle: Workspace-App
 
 Den Backup-Schlüssel fordert die Workspace-App an, nicht die Management-Plattform. Der Connector
 fragt deshalb zusätzlich alle `poll_seconds` die Auftragsliste der Workspace-App ab
 (`POST <workspace.url>/claim` mit `{"limit": 5}` → `{"commands": [...]}`, Ergebnis per
 `POST <workspace.url>/result` mit `{"id", "status", "result", "error"}`, beides mit
-`Authorization: Bearer <workspace.token>`). Von dort führt er **nur** `key.show` aus, alle
-anderen Aufträge lehnt er ab. Der Schlüssel läuft damit nie über die Management-Plattform.
+`Authorization: Bearer <workspace.token>`). Von dort führt er nur `key.show` und die
+Restore-Aufträge aus (`workspaceActions`), alle anderen lehnt er ab; den Stand schickt er an
+`POST <workspace.url>/status`. Der Schlüssel läuft damit nie über die Management-Plattform.
 
 ## Agent-Installation (`agent.installer`)
 

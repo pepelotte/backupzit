@@ -75,6 +75,26 @@ var actions = map[string]handler{
 	"recovery.code":          actRecoveryCode,
 	"recovery.revoke":        actRecoveryRevoke,
 	"key.show":               actKeyShow,
+
+	// Restore from the apps (restore.go).
+	"stick.create":         actStickCreate,
+	"stick.revoke":         actStickRevoke,
+	"stick.extend":         actStickExtend,
+	"stick.media":          actStickMedia,
+	"stick.progress":       actStickProgress,
+	"restore.check_source": actRestoreCheckSource,
+	"restore.estimate":     actRestoreEstimate,
+	"restore.start":        actRestoreStart,
+	"restore.cancel":       actRestoreCancel,
+	"restore.power":        actRestorePower,
+	"vm.network":           actNotYetVirtual,
+	"vm.power":             actNotYetVirtual,
+	"vm.delete":            actNotYetVirtual,
+	"vm.rdp":               actNotYetVirtual,
+	"tests.settings":       actNotYetVirtual,
+	"tests.run_now":        actNotYetVirtual,
+	"gateway.register":     actNotYetVirtual,
+	"gateway.remove":       actNotYetVirtual,
 }
 
 // notYet are actions the platform already sends that need more work in

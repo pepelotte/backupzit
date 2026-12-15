@@ -56,6 +56,13 @@ type Config struct {
 	// StateDir keeps what must survive a restart (used confirmations); systemd sets
 	// STATE_DIRECTORY (/var/lib/backupzit-connector).
 	StateDir string `json:"state_dir"`
+	// RestoreStick is the image the management agent writes to restore
+	// sticks (stick.media). It holds no secret; restore.json comes separately.
+	RestoreStick struct {
+		ImageURL  string `json:"image_url"`
+		SHA256    string `json:"sha256"`
+		SizeBytes int64  `json:"size_bytes"`
+	} `json:"restore_stick"`
 }
 
 func loadConfig(path string) (*Config, error) {

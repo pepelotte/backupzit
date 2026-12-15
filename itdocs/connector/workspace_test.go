@@ -86,7 +86,7 @@ func TestWorkspaceSource(t *testing.T) {
 		t.Fatalf("decrypt: %v", err)
 	}
 	for _, id := range []string{"w2", "w3"} {
-		if r := ws.results[id]; r["status"] != "failed" || !strings.Contains(fmt.Sprint(r["error"]), "nur das Anzeigen") {
+		if r := ws.results[id]; r["status"] != "failed" || !strings.Contains(fmt.Sprint(r["error"]), "nicht erlaubt") {
 			t.Errorf("%s must be refused: %v", id, r)
 		}
 	}

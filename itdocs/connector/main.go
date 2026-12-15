@@ -32,6 +32,10 @@ type connector struct {
 
 	confirm *confirmer // ID tokens of confirmations (key.show)
 
+	rs          *restoreStore // sticks and restores (restore.go)
+	restoreKick chan struct{}
+	diskCache   map[int64]runDiskInfo // run id -> disks of the backup
+
 	mu       sync.Mutex
 	runsSent map[int64]string // run id -> status|finished, to report changes once
 }
@@ -45,6 +49,10 @@ func newConnector(cfg *Config, log *slog.Logger) *connector {
 		b2:       newB2(cfg.B2.KeyID, cfg.B2.AppKey),
 		confirm:  newConfirmer(cfg),
 		runsSent: map[int64]string{},
+		rs:       newRestoreStore(cfg.StateDir),
+
+		restoreKick: make(chan struct{}, 1),
+		diskCache:   map[int64]runDiskInfo{},
 	}
 }
 
@@ -119,7 +127,15 @@ func (c *connector) loop(ctx context.Context) {
 	defer full.Stop()
 	runs := time.NewTicker(15 * time.Second)
 	defer runs.Stop()
+	// Restore state: every minute, every 5 seconds while something runs.
+	restore := time.NewTicker(5 * time.Second)
+	defer restore.Stop()
+	catalog := time.NewTicker(5 * time.Minute)
+	defer catalog.Stop()
 	c.syncStatus(ctx)
+	restoreActive := c.sendRestore(ctx)
+	lastRestore := time.Now()
+	c.sendCatalog(ctx)
 	failures, wsFailures := 0, 0
 	for {
 		select {
@@ -149,6 +165,14 @@ func (c *connector) loop(ctx context.Context) {
 			}
 		case <-full.C:
 			c.syncStatus(ctx)
+		case <-restore.C:
+			if restoreActive || time.Since(lastRestore) >= time.Minute {
+				restoreActive, lastRestore = c.sendRestore(ctx), time.Now()
+			}
+		case <-c.restoreKick:
+			restoreActive, lastRestore = c.sendRestore(ctx), time.Now()
+		case <-catalog.C:
+			c.sendCatalog(ctx)
 		case <-runs.C:
 			c.syncRecentRuns(ctx)
 		}

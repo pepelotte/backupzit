@@ -9,23 +9,29 @@ import (
 )
 
 // workspaceSource is the second, narrow command source: the itdocs Workspace
-// app (https://itdocs.ai). It may only ask for the customer key (key.show),
-// so the key never passes through the management platform. Everything else
-// from this source is refused. key.show itself is only carried out with a
-// fresh second-factor confirmation of a customer admin from the ID server,
-// so a stolen workspace token alone reveals nothing.
+// app (https://itdocs.ai). It may ask for the customer key (key.show), so the
+// key never passes through the management platform, and use restore
+// (workspaceActions); everything else is refused. Whatever reveals the key,
+// erases or starts a restore needs a fresh second-factor confirmation of a
+// customer admin from the ID server, so a stolen workspace token alone does
+// little.
 //
 // Protocol (POST, JSON, "Authorization: Bearer <token>"):
 //
 //	<url>/claim  {"limit": n}                         -> {"commands": [Command…]}
 //	<url>/result {"id", "status": "done"|"failed", "result", "error"} -> 2xx
+//	<url>/status {"kind": "restore"|"catalog", …}            -> 2xx
 type workspaceSource struct {
 	url, token string
 	http       *http.Client
 }
 
 // workspaceActions are the only actions accepted from the Workspace app.
-var workspaceActions = map[string]bool{"key.show": true}
+var workspaceActions = map[string]bool{"key.show": true,
+	"stick.create": true, "stick.revoke": true, "stick.extend": true,
+	"restore.check_source": true, "restore.estimate": true, "restore.start": true, "restore.cancel": true, "restore.power": true,
+	"vm.network": true, "vm.power": true, "vm.delete": true, "vm.rdp": true,
+	"tests.settings": true, "tests.run_now": true, "gateway.register": true, "gateway.remove": true}
 
 func newWorkspaceSource(url, token string) *workspaceSource {
 	if url == "" {
@@ -57,7 +63,7 @@ func (w *workspaceSource) complete(ctx context.Context, id string, result any, f
 	return w.call(ctx, "/result", body, nil)
 }
 
-var errWorkspaceAction = errors.New("aus der Workspace-App ist nur das Anzeigen des Backup-Schlüssels (key.show) erlaubt")
+var errWorkspaceAction = errors.New("diese Auftragsart ist aus der Workspace-App nicht erlaubt")
 
 // processWorkspace claims and carries out key.show commands of the Workspace app.
 func (c *connector) processWorkspace(ctx context.Context) error {
