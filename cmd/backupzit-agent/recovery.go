@@ -76,7 +76,24 @@ func cmdRecovery(ctx context.Context, args []string) error {
 	fs.StringVar(&c.Server, "server", "", "server URL")
 	fs.StringVar(&c.Token, "token", "", "recovery/enrollment token")
 	fs.StringVar(&c.Fingerprint, "fingerprint", "", "server certificate fingerprint")
+	stick := fs.Bool("stick", false, "itdocs restore stick: wait for restore.json, never ask")
 	_ = fs.Parse(args)
+	if *stick {
+		// The configuration partition may come up late; without restore.json
+		// the stick was not written by the management agent.
+		for {
+			if fc, path := findRecoveryConfig(); path != "" && fc.restoreStick() {
+				c = fc
+				break
+			}
+			stickStatus(recoveryConfig{Kind: "itdocs-restore-stick"}, "", "no_config", "restore.json fehlt")
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
 
 	fmt.Println("==============================================")
 	fmt.Println(" BackupZit recovery environment  " + version)

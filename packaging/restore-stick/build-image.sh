@@ -45,6 +45,7 @@ echo restore-stick > /etc/hostname
 printf '[keyfile]\nunmanaged-devices=none\n' > /etc/NetworkManager/conf.d/10-all.conf
 systemctl enable NetworkManager
 systemctl mask apt-daily.timer apt-daily-upgrade.timer motd-news.timer 2>/dev/null || true
+mkdir -p /var/tmp/efi && cd /var/tmp/efi && apt-get -o DPkg::Lock::Timeout=900 download shim-signed grub-efi-amd64-signed >/dev/null
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 CHROOT
@@ -59,16 +60,19 @@ echo "$VERSION" > "$ROOT/etc/itdocs-restore-stick"
 
 # Live medium: kernel, initrd and the compressed root.
 MED=$WORK/medium && mkdir -p "$MED/casper" "$MED/EFI/BOOT" "$MED/EFI/ubuntu"
+# The boot menu finds the stick by this file: the management agent renames
+# the partition to the stick's label (RESTORE-<n>).
+echo "$VERSION" > "$MED/.itdocs-restore-stick"
 KVER=$(find "$ROOT/lib/modules" -mindepth 1 -maxdepth 1 -printf "%f\n" | sort -V | tail -1)
 chroot "$ROOT" update-initramfs -c -k "$KVER" >/dev/null 2>&1 || chroot "$ROOT" update-initramfs -u -k "$KVER"
 cp "$ROOT/boot/vmlinuz-$KVER" "$MED/casper/vmlinuz"
 cp "$ROOT/boot/initrd.img-$KVER" "$MED/casper/initrd"
 umount -l "$ROOT/dev" "$ROOT/proc" "$ROOT/sys"; trap - EXIT
-mksquashfs "$ROOT" "$MED/casper/filesystem.squashfs" -comp zstd -Xcompression-level 15 -e boot -noappend -quiet
+mksquashfs "$ROOT" "$MED/casper/filesystem.squashfs" -comp zstd -Xcompression-level 15 -e boot var/tmp/efi -noappend -quiet
 # Signed boot chain from Ubuntu (Secure Boot).
-apt-get -o DPkg::Lock::Timeout=900 download shim-signed grub-efi-amd64-signed >/dev/null
-for d in shim-signed_*.deb grub-efi-amd64-signed_*.deb; do dpkg-deb -x "$d" "$WORK/efi"; done
-rm -f shim-signed_*.deb grub-efi-amd64-signed_*.deb
+# Taken from the stick's release (noble, plain amd64), not from the build host.
+for d in "$ROOT"/var/tmp/efi/*.deb; do dpkg-deb -x "$d" "$WORK/efi"; done
+rm -rf "$ROOT/var/tmp/efi"
 cp "$WORK/efi/usr/lib/shim/shimx64.efi.signed.latest" "$MED/EFI/BOOT/BOOTX64.EFI" 2>/dev/null || \
     cp "$WORK/efi/usr/lib/shim/shimx64.efi.signed" "$MED/EFI/BOOT/BOOTX64.EFI"
 cp "$WORK/efi/usr/lib/shim/mmx64.efi" "$MED/EFI/BOOT/mmx64.efi"
@@ -78,7 +82,7 @@ for d in "$MED/EFI/BOOT" "$MED/EFI/ubuntu"; do
 set timeout=2
 set default=0
 menuentry "IT DOCS Restore-Stick" {
-    search --no-floppy --set=root --label RESTORE
+    search --no-floppy --set=root --file /.itdocs-restore-stick
     linux /casper/vmlinuz boot=casper quiet splash noprompt fsck.mode=skip ---
     initrd /casper/initrd
 }

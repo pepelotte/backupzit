@@ -33,6 +33,9 @@ show() {
         printf '        %s%s%s\n\n' "$B$C" "$code" "$N"
         printf '   In der App unter „Wiederherstellung“ dieses Gerät wählen und das Kennwort vergleichen.\n'
         printf '   Das Gerät bleibt eingeschaltet, bis die Wiederherstellung fertig ist.\n'
+    elif [ "$state" = no_config ]; then
+        printf '   %s● Dieser Stick ist nicht eingerichtet%s\n\n' "$R" "$N"
+        printf '   Bitte in der App unter „Wiederherstellung“ einen Restore-Stick schreiben lassen.\n'
     elif [ -z "$(nics)" ]; then
         printf '   %s● Keine Netzwerkkarte gefunden%s\n\n' "$R" "$N"
         printf '   Einen USB-Netzwerkadapter einstecken, das genügt, ohne Neustart.\n'

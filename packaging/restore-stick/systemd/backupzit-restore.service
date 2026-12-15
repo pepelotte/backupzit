@@ -4,7 +4,7 @@ After=itdocs-rconfig.service NetworkManager.service
 Requires=itdocs-rconfig.service
 
 [Service]
-ExecStart=/usr/local/bin/backupzit-agent recovery
+ExecStart=/usr/local/bin/backupzit-agent recovery --stick
 Restart=always
 RestartSec=5
 StandardOutput=journal
