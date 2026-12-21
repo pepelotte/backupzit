@@ -136,12 +136,15 @@ func inventory(ctx context.Context, fresh bool) ([]*Disk, error) {
 		}
 		disk := &Disk{Path: d.Path, Model: strings.TrimSpace(d.Model), Serial: strings.TrimSpace(d.Serial), Bus: busName(d),
 			Rotational: d.Rota, Size: d.Size, Style: styleName(d.PTType), Removable: d.RM || d.Tran == "usb",
-			Stick: d.Name == stickDisk, SectorSize: d.LogSec, Health: cachedHealth(d.Path)}
+			Stick: d.Name == stickDisk, SectorSize: d.LogSec, Health: cachedHealth(d.Path), Partitions: []*Partition{}}
 		if disk.SectorSize == 0 {
 			disk.SectorSize = 512
 		}
 		if disk.Model == "" {
 			disk.Model = "Unbekannte Platte"
+			if disk.Bus == "virtual" || strings.HasPrefix(d.Name, "vd") {
+				disk.Model = "Virtuelle Platte"
+			}
 		}
 		parts := sfdiskParts(ctx, d.Path)
 		for _, c := range d.Children {

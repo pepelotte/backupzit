@@ -37,7 +37,8 @@ function toast(msg, err) {
 function gb(v, ref) {
   ref = ref || v;
   if (ref >= 1e12 && v >= 1e11) return (v / 1e12).toFixed(2).replace('.', ',') + ' TB';
-  if (v >= 1e9 || ref >= 1e9) return Math.round(v / 1e9) + ' GB';
+  if (v >= 100e9) return Math.round(v / 1e9) + ' GB';
+  if (v >= 1e9 || (ref >= 1e9 && v >= 1e8)) return (v / 1e9).toFixed(1).replace('.', ',') + ' GB';
   if (v >= 1e6) return Math.round(v / 1e6) + ' MB';
   return Math.max(1, Math.round(v / 1e3)) + ' KB';
 }
@@ -161,8 +162,8 @@ views.home = () => {
   return frame('Restore-Stick', [banner,
     h('div', {class: 'tiles', style: connected ? 'height:380px' : ''},
       tile('⟲', 'Wiederherstellen', 'Ein Backup auf dieses Gerät zurückspielen.', connected ? 'wird aus der Management-App gestartet' : 'braucht Netzwerk', false, () => toast(connected ? 'Den Restore in der Management-App beim Kunden starten.' : 'Zuerst das Netzwerk einrichten.'), !connected),
-      tile('⧉', 'Platte klonen', 'Ganze Platte oder einzelne Partition auf eine andere Platte kopieren.', 'kommt mit der nächsten Version', false, () => toast('Klonen kommt mit der nächsten Version des Sticks.'), true),
-      tile('▤', 'Partitionen bearbeiten', 'Verschieben, vergrößern, verkleinern, anlegen, löschen.', 'kommt mit der nächsten Version', false, () => toast('Partitionen kommt mit der nächsten Version des Sticks.'), true),
+      tile('⧉', 'Platte klonen', 'Ganze Platte oder einzelne Partition auf eine andere Platte kopieren.', 'geht ohne Netzwerk', true, () => go('clone')),
+      tile('▤', 'Partitionen bearbeiten', 'Verschieben, vergrößern, verkleinern, anlegen, löschen.', 'geht ohne Netzwerk', true, () => go('parts')),
       tile('⚙', 'Weitere Werkzeuge', 'Platten prüfen, Dateien, Registry und mehr.', 'geht ohne Netzwerk', true, () => go('tools')))],
     'Maus oder Tastatur · [N] Netzwerk · [A] Ausschalten');
 };
@@ -272,27 +273,32 @@ views.tools = () => frame('Weitere Werkzeuge', [
 // ---------- partition bar (as in the designs) ----------
 const kindColor = {efi: '#33507E', msr: '#3A3F4B', windows: '#B8691A', recovery: '#2D6B46', data: '#5B4A8F', other: '#3A3F4B'};
 function partName(p) {
+  if (p.isNew) return 'Neu: ' + (p.label || (p.fs || '').toUpperCase());
   if (p.kind === 'efi') return 'EFI-Start';
   if (p.kind === 'msr') return 'MSR';
   if (p.kind === 'recovery') return 'Recovery';
   if (p.windows) return 'C: ' + p.windows;
   return p.label || ('Partition ' + p.number);
 }
-function diskBar(d, sel, onpick) {
+function diskBar(d, sel, onpick, onfree, selFree) {
   const parts = [];
-  let pos = 0;
+  let pos = 1 << 20;
   const total = d.size_bytes || 1;
-  for (const p of d.partitions) {
-    if (p.offset_bytes - pos > total * 0.01) parts.push({free: true, size: p.offset_bytes - pos});
+  const end = Math.floor((total - (2 << 20)) / (1 << 20)) * (1 << 20);
+  for (const p of [...d.partitions].sort((a, b) => a.offset_bytes - b.offset_bytes)) {
+    if (p.offset_bytes - pos >= (1 << 20) * 8) parts.push({free: true, offset: pos, size: p.offset_bytes - pos});
     parts.push(p); pos = p.offset_bytes + p.size_bytes;
   }
-  if (total - pos > total * 0.01) parts.push({free: true, size: total - pos});
+  if (end - pos >= (1 << 20) * 8) parts.push({free: true, offset: pos, size: end - pos});
   return h('div', {style: 'display:flex;height:66px;border-radius:12px;overflow:hidden;gap:3px'}, ...parts.map((p) => {
     const size = p.free ? p.size : p.size_bytes;
     const flex = Math.max(size / total * 100, 4);
-    if (p.free) return h('div', {style: `flex:${flex};background:repeating-linear-gradient(45deg,#2A2E38 0 8px,#232730 8px 16px);display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:13px;color:#9AA0AC;overflow:hidden;white-space:nowrap`}, h('strong', {}, 'frei'), gb(size));
+    if (p.free) {
+      const fsel = selFree && selFree(p);
+      return h('div', {onclick: onfree ? () => onfree(p) : null, style: `flex:${flex};background:repeating-linear-gradient(45deg,#2A2E38 0 8px,#232730 8px 16px);display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:13px;color:#9AA0AC;overflow:hidden;white-space:nowrap;${onfree ? 'cursor:pointer;' : ''}${fsel ? 'outline:3px solid #F28C1B;outline-offset:-3px' : ''}`}, h('strong', {}, 'frei'), gb(size));
+    }
     const isSel = sel && sel(p);
-    return h('div', {onclick: onpick ? () => onpick(p) : null, style: `flex:${flex};background:${kindColor[p.kind] || '#3A3F4B'};color:#fff;display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:13px;overflow:hidden;white-space:nowrap;${onpick ? 'cursor:pointer;' : ''}${isSel ? 'outline:3px solid #F28C1B;outline-offset:-3px' : ''}`},
+    return h('div', {onclick: onpick ? () => onpick(p) : null, style: `flex:${flex};background:${p.pending ? '#7A5A12' : (kindColor[p.kind] || '#3A3F4B')};color:#fff;display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:13px;overflow:hidden;white-space:nowrap;${onpick ? 'cursor:pointer;' : ''}${isSel ? 'outline:3px solid #F28C1B;outline-offset:-3px' : ''}`},
       h('strong', {}, partName(p)), `${gb(p.size_bytes)} · ${p.fs || '–'}${p.attributes && p.attributes.length ? ' · ' + p.attributes.map((a) => ({readonly: 'schreibgeschützt', hidden: 'versteckt', no_letter: 'kein Buchstabe', required: 'System'})[a] || a).join(', ') : ''}`);
   }));
 }
@@ -503,6 +509,170 @@ views.job = (a) => {
   };
   setTimeout(upd, 10);
   return frame('Vorgang', box, 'Der Vorgang läuft weiter, auch wenn du zurückgehst');
+};
+
+// ---------- clone ----------
+const GB = 1e9, MiB = 1 << 20;
+function vonNach(title, d, extra) {
+  return h('div', {class: 'card grow', style: 'gap:4px'}, h('span', {class: 'tiny mute', style: 'letter-spacing:.06em'}, title),
+    h('strong', {style: 'font-size:18px'}, diskTitle(d)), h('span', {class: 'mute small'}, diskSub(d)), extra ? h('span', {class: 'soft small'}, extra) : null);
+}
+views.clone = (a) => {
+  const st = a.st || (a.st = {step: 0, whole: true, src: null, part: null, dst: null, mode: 'whole', tpart: null, free: null, size: 0, newIDs: true, check: null});
+  const box = h('div', {class: 'main', style: 'gap:12px'});
+  const names = ['Was und Quelle', 'Ziel und Größe', 'Prüfen'];
+  (async () => {
+    let disks;
+    try { disks = (await api('disks' + (st.step === 0 && !st.loaded ? '?fresh=1' : ''))).filter((d) => !d.stick); st.loaded = true; } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    const byNum = (n) => disks.find((d) => d.number === n);
+    const src = byNum(st.src), dst = byNum(st.dst);
+    const sp = src && src.partitions.find((p) => p.number === st.part);
+    const req = () => { const s0 = byNum(st.src), d0 = byNum(st.dst); return {source_disk: s0.number, source_serial: s0.serial, source_partition: st.whole ? 0 : st.part, target_disk: d0.number, target_serial: d0.serial,
+      mode: st.mode, target_partition: st.tpart || 0, offset_bytes: st.free ? st.free.offset : 0, size_bytes: Math.round((st.size || 0) * GB / MiB) * MiB, new_ids: st.newIDs}; };
+    const nav = (ok, label, fn) => h('div', {class: 'row', style: 'justify-content:flex-end;margin-top:auto'},
+      h('button', {class: 'btn', onclick: () => { if (st.step) { st.step--; render(); } else back(); }}, 'Zurück'), h('button', {class: 'btn pri', disabled: !ok, onclick: fn}, label));
+    if (st.step === 0) {
+      put(box, steps(0, names),
+        h('div', {class: 'row'}, h('button', {class: 'btn' + (st.whole ? ' pri' : ''), onclick: () => { st.whole = true; st.mode = 'whole'; render(); }}, 'Ganze Platte'),
+          h('button', {class: 'btn' + (!st.whole ? ' pri' : ''), onclick: () => { st.whole = false; st.mode = 'free'; render(); }}, 'Einzelne Partition'),
+          h('span', {class: 'mute small'}, st.whole ? 'Alle Partitionen, z. B. auf eine neue, größere oder kleinere SSD.' : 'Eine Partition in einen freien Bereich oder an Stelle einer anderen.')),
+        h('div', {class: 'list scroll', style: 'flex:1'}, ...disks.map((d) => h('div', {class: 'item' + (d.number === st.src ? ' sel' : ''), style: 'flex-direction:column;align-items:stretch', onclick: () => { if (st.src !== d.number) { st.src = d.number; st.part = null; } render(); }},
+          h('div', {class: 'row between'}, h('div', {}, h('strong', {}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d))), d.health ? h('span', {class: 'chip ' + healthCls[d.health.state], style: 'padding:4px 10px;font-size:12px'}, healthText[d.health.state]) : null),
+          diskBar(d, (p) => !st.whole && d.number === st.src && p.number === st.part, st.whole ? null : (p) => { st.src = d.number; st.part = p.number; render(); })))),
+        nav(src && (st.whole || sp), 'Weiter: Ziel wählen', () => { st.step = 1; st.dst = null; st.check = null; render(); }));
+      return;
+    }
+    if (st.step === 1) {
+      const targets = disks.filter((d) => st.whole ? d.number !== src.number : true);
+      const recheck = async () => { if (!byNum(st.dst)) return; st.check = await api('clone/check', req()).catch((e) => ({ok: false, error: e.message})); render(); };
+      const plan = st.check && st.check.ok ? st.check.plan : null;
+      const previewDisk = dst && plan && st.mode === 'whole' ? {...dst, partitions: plan.partitions.map((p) => ({...p, kind: (src.partitions.find((x) => x.number === p.number) || {}).kind, windows: (src.partitions.find((x) => x.number === p.number) || {}).windows, number: p.number}))} : dst;
+      const flex = plan ? plan.partitions.reduce((m, p) => (p.min_bytes < p.size_bytes || p.size_bytes !== p.source_size_bytes) ? p : m, plan.partitions[0]) : null;
+      put(box, steps(1, names),
+        h('div', {class: 'row'}, h('span', {class: 'mute small'}, 'Quelle: '), h('strong', {class: 'small'}, st.whole ? diskTitle(src) : `${partName(sp)} (${gb(sp.size_bytes)}) von Platte ${src.number}`)),
+        h('div', {class: 'list', style: 'max-height:190px'}, ...targets.map((d) => h('button', {class: 'item' + (d.number === st.dst ? ' sel' : ''), onclick: () => { st.dst = d.number; st.tpart = null; st.free = null; st.size = 0; st.check = null; render(); setTimeout(recheck, 0); }},
+          h('div', {class: 'grow'}, h('strong', {}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d))), h('span', {class: 'mute small'}, d.partitions.length ? d.partitions.length + ' Partition(en)' : 'leer')))),
+        dst ? h('div', {class: 'card'},
+          !st.whole ? h('div', {class: 'row'}, ...[['free', 'In freien Bereich'], ['replace', 'Partition ersetzen'], ['whole', 'Ganze Platte (wird gelöscht)']].map(([m, l]) => h('button', {class: 'btn' + (st.mode === m ? ' pri' : ''), onclick: () => { st.mode = m; st.tpart = null; st.free = null; st.check = null; render(); if (m === 'whole') setTimeout(recheck, 0); }}, l))) : null,
+          diskBar(previewDisk, (p) => st.mode === 'replace' && p.number === st.tpart, st.mode === 'replace' ? (p) => { st.tpart = p.number; render(); setTimeout(recheck, 0); } : null,
+            st.mode === 'free' ? (f) => { st.free = f; render(); setTimeout(recheck, 0); } : null, (f) => st.free && f.offset === st.free.offset),
+          st.mode === 'free' && !st.free ? h('div', {class: 'mute small'}, 'Freien Bereich anklicken.') : null,
+          st.mode === 'replace' && !st.tpart ? h('div', {class: 'mute small'}, 'Partition anklicken, die ersetzt wird.') : null,
+          plan ? h('div', {class: 'row'}, h('span', {class: 'soft'}, st.whole ? `Größe von ${flex ? flex.name : 'Windows'}:` : 'Größe der Kopie:'),
+            (() => { const i = h('input', {type: 'number', style: 'width:130px', step: '0.1', value: ((st.whole ? (flex || plan.partitions[0]).size_bytes : plan.partitions[0].size_bytes) / GB).toFixed(1)}); i.addEventListener('change', () => { st.size = Number(i.value); recheck(); }); return i; })(),
+            h('span', {class: 'mute small'}, `GB · mindestens ${gb((st.whole ? (flex || plan.partitions[0]) : plan.partitions[0]).min_bytes)}`)) : null,
+          st.check && !st.check.ok ? h('div', {class: 'banner warn'}, st.check.error) : null,
+          h('label', {class: 'row small'}, h('input', {type: 'checkbox', checked: st.newIDs, onchange: (e) => { st.newIDs = e.target.checked; }}), 'Neue Kennung für die Kopie (empfohlen; nur ausschalten, wenn die alte Platte danach ausgebaut wird)')) : null,
+        nav(plan, 'Weiter: Prüfen', () => { st.step = 2; render(); }));
+      return;
+    }
+    const plan = st.check.plan;
+    const confirm = h('input', {type: 'checkbox'});
+    put(box, steps(2, names),
+      h('div', {class: 'row', style: 'gap:12px;flex-wrap:nowrap;align-items:stretch'},
+        vonNach('VON (WIRD NUR GELESEN)', src, st.whole ? 'ganze Platte' : partName(sp) + ' · ' + gb(sp.size_bytes)),
+        h('div', {style: 'font-size:30px;color:#F28C1B;align-self:center'}, '→'),
+        vonNach('NACH', dst, {whole: 'ganze Platte wird gelöscht', free: 'in den freien Bereich', replace: 'ersetzt Partition ' + st.tpart}[st.mode])),
+      h('div', {class: 'card'}, h('strong', {}, 'Das passiert'), ...plan.summary.map((x) => h('div', {class: 'soft'}, '• ' + x)),
+        h('div', {class: 'mute small'}, `Zu kopieren: etwa ${gb(plan.copy_bytes)} Daten.` + (st.newIDs ? ' Die Kopie bekommt neue Kennungen; Startkonfiguration und Laufwerksbuchstaben werden angepasst.' : ''))),
+      ...plan.warnings.map((w) => h('div', {class: 'banner warn'}, w)),
+      h('label', {class: 'row'}, confirm, h('span', {}, `Ja, das Ziel ist ${dst.model} mit der Seriennummer ${dst.serial || '(unbekannt)'}.`)),
+      nav(true, 'Klonen starten', () => { if (!confirm.checked) { toast('Bitte das Ziel bestätigen', true); return; } startJob({tool: 'clone', clone: req()}); }));
+  })();
+  return frame('Platte klonen', box);
+};
+
+// ---------- partition editor ----------
+views.parts = (a) => {
+  const st = a.st || (a.st = {disk: null, sel: null, selFree: null, ops: [], layout: null, mins: {}});
+  const box = h('div', {class: 'main', style: 'gap:12px'});
+  (async () => {
+    let disks;
+    try { disks = (await api('disks' + (st.layout ? '' : '?fresh=1'))).filter((d) => !d.stick); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    if (st.disk == null && disks.length) st.disk = disks[0].number;
+    const d = disks.find((x) => x.number === st.disk);
+    if (!d) { put(box, h('div', {class: 'mute'}, 'Keine Platte gefunden')); return; }
+    if (!st.layout) {
+      st.layout = d.partitions.map((p) => ({...p}));
+      api('minsize?disk=' + d.number).then((m) => { st.mins = m; }).catch(() => {});
+    }
+    const view = {...d, partitions: st.layout};
+    const p = st.layout.find((x) => x.number === st.sel);
+    const addOp = (op, apply) => { st.ops.push(op); apply(); st.sel = null; st.selFree = null; render(); };
+    const gbIn = (v) => { const i = h('input', {type: 'number', step: '0.1', style: 'width:150px', value: (v / GB).toFixed(1)}); return i; };
+    const toBytes = (i) => Math.round(Number(i.value) * GB / MiB) * MiB;
+    const resizeDlg = () => {
+      const sorted = [...st.layout].sort((x, y) => x.offset_bytes - y.offset_bytes);
+      const idx = sorted.indexOf(p);
+      const lo = idx > 0 ? sorted[idx - 1].offset_bytes + sorted[idx - 1].size_bytes : MiB;
+      const hi = idx < sorted.length - 1 ? sorted[idx + 1].offset_bytes : Math.floor((d.size_bytes - 2 * MiB) / MiB) * MiB;
+      const before = gbIn(p.offset_bytes - lo), size = gbIn(p.size_bytes);
+      const min = p.isNew ? MiB : (st.mins[p.number] || p.size_bytes);
+      const canResize = p.fs === 'ntfs' || p.isNew;
+      modal(h('h2', {}, partName(p) + ': verschieben und Größe ändern'),
+        h('div', {class: 'soft small'}, `Platz zwischen den Nachbarn: ${gb(hi - lo)}. ` + (canResize ? `Kleinste mögliche Größe: ${gb(min)}.` : 'Bei diesem Dateisystem geht nur Verschieben.')),
+        h('div', {class: 'grid2'}, h('div', {}, h('div', {class: 'small mute'}, 'Freier Platz davor (GB)'), before), h('div', {}, h('div', {class: 'small mute'}, 'Größe (GB)'), canResize ? size : h('div', {class: 'v'}, gb(p.size_bytes)))),
+        h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
+          h('button', {class: 'btn pri', onclick: () => {
+            const off = lo + toBytes(before), sz = canResize ? toBytes(size) : p.size_bytes;
+            if (off < lo || off + sz > hi) { toast('Passt nicht zwischen die Nachbarn', true); return; }
+            if (sz < min) { toast('Kleiner als ' + gb(min) + ' geht nicht', true); return; }
+            closeModal();
+            if (p.isNew) { p.opRef.offset_bytes = off; p.opRef.size_bytes = sz; p.offset_bytes = off; p.size_bytes = sz; st.sel = null; render(); return; }
+            addOp({op: 'resize', partition: p.number, offset_bytes: off, size_bytes: sz}, () => { p.offset_bytes = off; p.size_bytes = sz; p.pending = true; });
+          }}, 'Übernehmen')));
+    };
+    const fsDlg = (title, onok, withSize) => {
+      const fs = h('select', {}, h('option', {value: 'ntfs'}, 'NTFS (Windows)'), h('option', {value: 'exfat'}, 'exFAT (USB, Austausch)'), h('option', {value: 'fat32'}, 'FAT32 (Startpartition, klein)'));
+      const label = h('input', {placeholder: 'Bezeichnung', style: 'width:100%'});
+      const size = withSize ? gbIn(withSize) : null;
+      modal(h('h2', {}, title), withSize ? h('div', {}, h('div', {class: 'small mute'}, `Größe (GB, höchstens ${gb(withSize)})`), size) : null,
+        h('div', {class: 'small mute'}, 'Dateisystem'), fs, h('div', {class: 'small mute'}, 'Bezeichnung'), label,
+        h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
+          h('button', {class: 'btn pri', onclick: () => { closeModal(); onok(fs.value, label.value.trim(), size ? Math.min(toBytes(size), withSize) : 0); }}, 'Übernehmen')));
+    };
+    let nextNew = 900;
+    put(box,
+      h('div', {class: 'row'}, ...disks.map((x) => h('button', {class: 'btn' + (x.number === st.disk ? ' pri' : ''), onclick: () => {
+        if (st.ops.length && x.number !== st.disk) { toast('Erst die ausstehenden Änderungen ausführen oder verwerfen', true); return; }
+        st.disk = x.number; st.layout = null; st.sel = null; render();
+      }}, `Platte ${x.number} · ${x.model}`))),
+      h('div', {class: 'card'}, h('div', {class: 'row between'}, h('div', {}, h('strong', {style: 'font-size:18px'}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d))),
+        st.ops.length ? h('span', {class: 'chip off'}, st.ops.length + ' Änderung(en) ausstehend') : null),
+        diskBar(view, (x) => x.number === st.sel, (x) => { st.sel = x.number; st.selFree = null; render(); }, (f) => { st.selFree = f; st.sel = null; render(); }, (f) => st.selFree && f.offset === st.selFree.offset),
+        h('div', {class: 'mute small'}, 'Partition oder freien Bereich anklicken.')),
+      p ? h('div', {class: 'card'}, h('strong', {}, `${partName(p)} · ${gb(p.size_bytes)} · ${p.fs || '–'}`),
+        h('div', {class: 'row'},
+          h('button', {class: 'btn', onclick: resizeDlg}, 'Verschieben / Größe ändern'),
+          p.isNew ? null : h('button', {class: 'btn', onclick: () => fsDlg('Formatieren: ' + partName(p), (fs, label) => addOp({op: 'format', partition: p.number, fs, label}, () => { p.fs = fs; p.label = label; p.pending = true; }))}, 'Formatieren'),
+          p.isNew || !['ntfs', 'fat32', 'exfat'].includes(p.fs) ? null : h('button', {class: 'btn', onclick: () => {
+            const i = h('input', {value: p.label || '', style: 'width:100%'});
+            modal(h('h2', {}, 'Umbenennen'), i, h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
+              h('button', {class: 'btn pri', onclick: () => { closeModal(); addOp({op: 'label', partition: p.number, label: i.value.trim()}, () => { p.label = i.value.trim(); p.pending = true; }); }}, 'Übernehmen')));
+          }}, 'Umbenennen'),
+          p.isNew ? null : h('button', {class: 'btn danger', onclick: () => addOp({op: 'delete', partition: p.number}, () => { st.layout = st.layout.filter((x) => x !== p); })}, 'Löschen'))) : null,
+      st.selFree ? h('div', {class: 'card'}, h('strong', {}, `Freier Bereich · ${gb(st.selFree.size)}`),
+        h('div', {class: 'row'}, h('button', {class: 'btn pri', onclick: () => fsDlg('Neue Partition', (fs, label, size) => {
+          const f = st.selFree;
+          const op = {op: 'create', offset_bytes: f.offset, size_bytes: size, fs, label};
+          addOp(op, () => { st.layout.push({number: ++nextNew + st.ops.length * 10, offset_bytes: f.offset, size_bytes: size, fs, label, kind: 'data', isNew: true, pending: true, opRef: op}); });
+        }, st.selFree.size)}, 'Neue Partition anlegen'))) : null,
+      st.ops.length ? h('div', {class: 'card scroll', style: 'max-height:150px'}, h('strong', {}, 'Ausstehend'), ...st.ops.map((o, i) => h('div', {class: 'soft small'}, `${i + 1}. ` +
+        ({resize: `Partition ${o.partition}: Start ${gb(o.offset_bytes)}, Größe ${gb(o.size_bytes)}`, delete: `Partition ${o.partition} löschen`, create: `Neue Partition ${gb(o.size_bytes)} ${o.fs.toUpperCase()} „${o.label}“`, format: `Partition ${o.partition} formatieren (${o.fs.toUpperCase()})`, label: `Partition ${o.partition} umbenennen in „${o.label}“`})[o.op]))) : null,
+      h('div', {class: 'row', style: 'justify-content:flex-end;margin-top:auto'},
+        h('button', {class: 'btn', disabled: !st.ops.length, onclick: () => { st.ops = []; st.layout = null; st.sel = null; st.selFree = null; render(); }}, 'Alles verwerfen'),
+        h('button', {class: 'btn pri', disabled: !st.ops.length, onclick: async () => {
+          const r = {disk: d.number, serial: d.serial, ops: st.ops};
+          const c = await api('partitions/check', r).catch((e) => ({ok: false, error: e.message}));
+          if (!c.ok) { toast(c.error, true); return; }
+          const ok = await confirmDlg('Änderungen ausführen?', h('div', {}, ...c.summary.map((x) => h('div', {}, '• ' + x)), ...c.warnings.map((w) => h('div', {class: 'warn', style: 'margin-top:8px'}, w)),
+            h('div', {class: 'mute small', style: 'margin-top:8px'}, `${diskTitle(d)} · SN ${d.serial || 'unbekannt'}. Die alte Partitionstabelle wird gesichert.`)), 'Ausführen', c.warnings.length > 0);
+          if (!ok) return;
+          const ops = st.ops; st.ops = []; st.layout = null;
+          startJob({tool: 'partitions', parts: {...r, ops}});
+        }}, 'Prüfen und ausführen')));
+  })();
+  return frame('Partitionen bearbeiten', box, 'Änderungen werden erst mit „Prüfen und ausführen“ geschrieben · Esc = zurück');
 };
 
 function eraseReport(r) {

@@ -103,8 +103,12 @@ func gb(v, ref uint64) string {
 	switch {
 	case ref >= 1000e9 && v >= 100e9:
 		return strings.Replace(fmt.Sprintf("%.2f TB", float64(v)/1e12), ".", ",", 1)
-	case ref >= 1e9 || v >= 1e9:
+	case v >= 100e9:
 		return fmt.Sprintf("%d GB", v/1e9)
+	case v >= 1e9:
+		return strings.Replace(fmt.Sprintf("%.1f GB", float64(v)/1e9), ".", ",", 1)
+	case ref >= 1e9 && v >= 1e8:
+		return strings.Replace(fmt.Sprintf("%.1f GB", float64(v)/1e9), ".", ",", 1)
 	case v >= 1e6:
 		return fmt.Sprintf("%d MB", v/1e6)
 	}

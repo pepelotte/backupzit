@@ -293,6 +293,36 @@ func (s *server) route(r *http.Request) (any, error) {
 			res["efi"] = map[string]any{"disk": ed.Number, "partition": ep.Number, "fs": ep.FS, "readable": ep.FS == "fat32"}
 		}
 		return res, nil
+	case p == "clone/check" && post:
+		req, err := body[cloneRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		pl, err := planClone(ctx, req)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		return map[string]any{"ok": true, "plan": pl}, nil
+	case p == "partitions/check" && post:
+		req, err := body[partRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		_, sum, warn, err := planPartitions(ctx, req)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		return map[string]any{"ok": true, "summary": sum, "warnings": warn}, nil
+	case p == "minsize" && get:
+		d, err := s.disk(ctx, q.Get("disk"))
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]uint64{}
+		for _, x := range d.Partitions {
+			out[strconv.Itoa(x.Number)] = minPartSize(ctx, x)
+		}
+		return out, nil
 	case p == "attributes" && post:
 		b, err := body[struct {
 			Disk      int      `json:"disk"`
@@ -389,16 +419,18 @@ func (s *server) disk(ctx context.Context, num string) (*Disk, error) {
 }
 
 type jobRequest struct {
-	Tool        string      `json:"tool"`
-	Disk        *int        `json:"disk"`
-	Vol         string      `json:"vol"`
-	Paths       []string    `json:"paths"`
-	TargetVol   string      `json:"target_vol"`
-	Target      string      `json:"target_path"`
-	DropHiber   bool        `json:"drop_hiber"`
-	SANOnline   bool        `json:"san_online"`
-	SerialLast4 string      `json:"serial_last4"`
-	UEFI        uefiRequest `json:"uefi"`
+	Tool        string       `json:"tool"`
+	Disk        *int         `json:"disk"`
+	Vol         string       `json:"vol"`
+	Paths       []string     `json:"paths"`
+	TargetVol   string       `json:"target_vol"`
+	Target      string       `json:"target_path"`
+	DropHiber   bool         `json:"drop_hiber"`
+	SANOnline   bool         `json:"san_online"`
+	SerialLast4 string       `json:"serial_last4"`
+	UEFI        uefiRequest  `json:"uefi"`
+	Clone       cloneRequest `json:"clone"`
+	Parts       partRequest  `json:"parts"`
 }
 
 func (s *server) startJob(r *http.Request) (any, error) {
@@ -431,6 +463,24 @@ func (s *server) startJob(r *http.Request) (any, error) {
 		}
 		j := s.jobs.start("copy", "Dateien werden kopiert", "stick", true, func(ctx context.Context, j *Job) (any, error) {
 			return copyTo(ctx, j, vol, paths, tvol, target, drop)
+		})
+		return j.view(), nil
+	case "clone":
+		req := b.Clone
+		if _, err := planClone(ctx, req); err != nil {
+			return nil, bad(err.Error())
+		}
+		j := s.jobs.start("clone", "Platte wird geklont", "stick", false, func(ctx context.Context, j *Job) (any, error) {
+			return runClone(ctx, j, req)
+		})
+		return j.view(), nil
+	case "partitions":
+		req := b.Parts
+		if _, _, _, err := planPartitions(ctx, req); err != nil {
+			return nil, bad(err.Error())
+		}
+		j := s.jobs.start("partitions", "Partitionen werden geändert", "stick", false, func(ctx context.Context, j *Job) (any, error) {
+			return runPartitions(ctx, j, req)
 		})
 		return j.view(), nil
 	case "drivers_reset":

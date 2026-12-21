@@ -43,7 +43,7 @@ apt-get -o DPkg::Lock::Timeout=900 install -y --no-install-recommends \
     xserver-xorg-core xserver-xorg-video-all xserver-xorg-input-libinput xinit x11-xserver-utils \
     python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 fonts-dejavu-core \
     libxtst6 libxext6 libxfixes3 libxrandr2 libxdamage1 \
-    smartmontools nvme-cli hdparm dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone
+    smartmontools nvme-cli hdparm dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone dmsetup dosfstools
 locale-gen de_DE.UTF-8
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 printf 'XKBLAYOUT="de"\nXKBMODEL="pc105"\n' > /etc/default/keyboard

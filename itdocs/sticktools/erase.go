@@ -94,7 +94,7 @@ func eraseDisk(ctx context.Context, j *Job, d *Disk, operator string) (any, erro
 	if !rep.VerifiedOK {
 		return map[string]any{"report": rep}, errors.New("Die Stichprobe hat noch Daten gefunden. Bitte erneut löschen")
 	}
-	j.logf("Gelöscht mit %s, Stichprobe von %d Stellen in Ordnung", rep.MethodText, rep.Samples)
+	j.logf("Gelöscht (%s). Stichprobe von %d Stellen in Ordnung", rep.MethodText, rep.Samples)
 	return map[string]any{"report": rep}, nil
 }
 

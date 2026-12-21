@@ -23,3 +23,10 @@ Erase, sonst einmal Nullen; Stichprobe, Löschprotokoll als HTML).
 
 Lokal testen ohne echte Platten: `ITDOCS_FAKE_DISKS=<datei.json> go run .` (Liste von `Disk` wie
 in `disks.go`).
+
+Etappe 3: Klonen (ganze Platte oder eine Partition; in freien Bereich, an Stelle einer Partition
+oder auf eine ganze Platte; NTFS nur belegte Blöcke per partclone, kleineres Ziel über eine
+device-mapper-Arbeitskopie im RAM, die die Quelle nie verändert; neue Kennungen mit Anpassung
+von BCD und MountedDevices) und Partitionen bearbeiten (verkleinern, vergrößern, verschieben,
+anlegen, löschen, formatieren, umbenennen; die alte Partitionstabelle liegt danach unter
+`/run/itdocs/ptbackup/`).
