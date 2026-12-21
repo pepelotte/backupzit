@@ -96,6 +96,32 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
 - Die Workspace-App bekommt Techniker-Sticks, ihre Geräte und `tool_jobs` nie zu sehen
   (`forWorkspace`).
 
+### Werkzeuge aus der Management-App (`tool.*`)
+
+- `tool.inspect`, `tool.check`, `tool.run`, `tool.cancel`, `tool.rescue_list` (nur Management).
+  `tool.run` braucht die Bestätigung `backup.tool` + Kunde + Agent + SHA-256 des Plans, nur Rolle
+  `itdocs-staff`; ohne Bestätigung nur `disk_check`, `surface_scan`, `partition_scan`,
+  `rescue_search`.
+- Weg zum Stick: Postfach des Agenten in BackupZit (`POST /api/v1/agents/{id}/messages`, Antwort
+  unter `GET …/messages/{mid}`). Der Agent holt Aufträge beim nächsten Abruf (Sticks alle 5 s),
+  gibt sie an die Werkzeuge des Sticks (`127.0.0.1:8080/api/remote`, nur mit dem Schlüssel aus
+  `/run/itdocs/remote-token`) und schickt die Antwort beim nächsten Abruf. Der Stand der
+  Werkzeuge (Platten, Abbilder, Vorgänge, Wartung) kommt mit den Abrufen (`tools` am Agenten).
+- Der Stick prüft jeden Plan selbst und lehnt ab, wenn sich die Platten seit der Anzeige geändert
+  haben (Seriennummern) oder der Kunde „Wartung beenden“ gedrückt hat.
+- `tool_jobs` merkt sich der Connector 7 Tage (`restore-state.json`).
+
+### Stick-Ersteller (`stick.claim_code`)
+
+- Der Connector legt das Medium des Sticks (Abbild-Link und `restore.json`) verschlüsselt beim
+  Backup-Server ab (`POST /api/v1/stick-claims`), Schlüssel aus dem Code (PBKDF2, 200.000 Runden),
+  gespeichert unter einem Hash des Codes. Das Windows-Programm holt es **einmal** mit dem Code
+  (`POST /api/agent/stick-claim`, öffentlich, 10 Versuche je Adresse und 10 Minuten).
+- Das Programm (`itdocs/stickcreator`, Release-Datei `itdocs-stick-ersteller-<tag>.exe`) kennt
+  Adresse und Zertifikat des Backup-Servers aus den GitHub-Variablen `ITDOCS_CONSOLE_URL` und
+  `ITDOCS_CONSOLE_FINGERPRINT`. Werte ausgeben:
+  `sudo -u backupzit-connector backupzit-connector -creator-info`.
+
 ## Zweite Quelle: Workspace-App
 
 Den Backup-Schlüssel fordert die Workspace-App an, nicht die Management-Plattform. Der Connector
