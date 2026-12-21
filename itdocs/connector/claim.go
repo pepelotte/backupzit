@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -125,4 +126,31 @@ func actStickClaimCode(ctx context.Context, c *connector, cmd Command) (any, err
 	}
 	c.log.Info("stick claim code handed out", "customer", cmd.CustomerID, "stick", p.StickID, "expires", expires)
 	return map[string]any{"claim_code": code, "expires_at": expires.Format(time.RFC3339), "download_url": c.creatorURL()}, nil
+}
+
+// printCreatorInfo prints the console's public address and certificate as
+// the agents see them (from a short-lived enrollment code, revoked at
+// once), for the GitHub variables ITDOCS_CONSOLE_URL and
+// ITDOCS_CONSOLE_FINGERPRINT of the stick creator. Neither is secret.
+func (c *connector) printCreatorInfo(ctx context.Context) error {
+	const label = "itdocs:creator-info"
+	var code struct {
+		Code string `json:"code"`
+	}
+	if err := c.bz.call(ctx, http.MethodPost, "/agents/enroll-code", map[string]any{"ttl_minutes": 5, "single_use": true, "label": label}, &code); err != nil {
+		return err
+	}
+	_ = c.bz.call(ctx, http.MethodPost, "/agents/enroll-codes/revoke", map[string]any{"label_prefix": label}, nil)
+	b, err := recoveryJSON(code.Code)
+	if err != nil {
+		return err
+	}
+	var r struct {
+		Server      string `json:"server"`
+		Fingerprint string `json:"fingerprint"`
+	}
+	_ = json.Unmarshal(b, &r)
+	fmt.Println("ITDOCS_CONSOLE_URL=" + r.Server)
+	fmt.Println("ITDOCS_CONSOLE_FINGERPRINT=" + r.Fingerprint)
+	return nil
 }
