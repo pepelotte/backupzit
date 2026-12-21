@@ -270,6 +270,71 @@ func (s *server) route(r *http.Request) (any, error) {
 		}
 		return map[string]any{}, wrapBad(unlockBitLocker(ctx, b.Vol, b.Key))
 
+	// --- Windows repairs ---
+	case p == "windows" && get:
+		return windowsInstalls(ctx)
+	case p == "drivers" && get:
+		d, _, err := storageDrivers(ctx, q.Get("vol"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"drivers": d, "controllers": storageControllers(ctx)}, nil
+	case p == "uefi/check" && get:
+		r := uefiRequest{WinVol: q.Get("win_vol")}
+		wd, wp, ed, ep, err := uefiPlan(ctx, r)
+		res := map[string]any{"ok": err == nil, "uefi_boot": isUEFIBoot()}
+		if err != nil {
+			res["error"] = err.Error()
+		}
+		if wp != nil {
+			res["windows"] = map[string]any{"disk": wd.Number, "partition": wp.Number, "name": wp.Windows}
+		}
+		if ep != nil {
+			res["efi"] = map[string]any{"disk": ed.Number, "partition": ep.Number, "fs": ep.FS, "readable": ep.FS == "fat32"}
+		}
+		return res, nil
+	case p == "attributes" && post:
+		b, err := body[struct {
+			Disk      int      `json:"disk"`
+			Partition int      `json:"partition"`
+			Set       []string `json:"set"`
+			Clear     []string `json:"clear"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		disks, err := inventory(ctx, true)
+		if err != nil {
+			return nil, err
+		}
+		d := findDisk(disks, b.Disk)
+		if d == nil || d.Stick {
+			return nil, bad("Platte nicht gefunden")
+		}
+		var part *Partition
+		for _, x := range d.Partitions {
+			if x.Number == b.Partition {
+				part = x
+			}
+		}
+		if part == nil {
+			return nil, bad("Partition nicht gefunden")
+		}
+		done, err := partAttrs(ctx, d, part, b.Set, b.Clear)
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		invMu.Lock()
+		invCache = nil
+		invMu.Unlock()
+		return map[string]any{"done": done}, nil
+	case p == "fs/savefile" && post:
+		b, err := body[struct{ Vol, Name, Text string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, wrapBad(saveNewFile(ctx, b.Vol, b.Name, b.Text))
+
 	// --- registry ---
 	case p == "reg/hives" && get:
 		h, err := hives(q.Get("vol"))
@@ -324,13 +389,16 @@ func (s *server) disk(ctx context.Context, num string) (*Disk, error) {
 }
 
 type jobRequest struct {
-	Tool      string   `json:"tool"`
-	Disk      *int     `json:"disk"`
-	Vol       string   `json:"vol"`
-	Paths     []string `json:"paths"`
-	TargetVol string   `json:"target_vol"`
-	Target    string   `json:"target_path"`
-	DropHiber bool     `json:"drop_hiber"`
+	Tool        string      `json:"tool"`
+	Disk        *int        `json:"disk"`
+	Vol         string      `json:"vol"`
+	Paths       []string    `json:"paths"`
+	TargetVol   string      `json:"target_vol"`
+	Target      string      `json:"target_path"`
+	DropHiber   bool        `json:"drop_hiber"`
+	SANOnline   bool        `json:"san_online"`
+	SerialLast4 string      `json:"serial_last4"`
+	UEFI        uefiRequest `json:"uefi"`
 }
 
 func (s *server) startJob(r *http.Request) (any, error) {
@@ -363,6 +431,58 @@ func (s *server) startJob(r *http.Request) (any, error) {
 		}
 		j := s.jobs.start("copy", "Dateien werden kopiert", "stick", true, func(ctx context.Context, j *Job) (any, error) {
 			return copyTo(ctx, j, vol, paths, tvol, target, drop)
+		})
+		return j.view(), nil
+	case "drivers_reset":
+		vol, drop := b.Vol, b.DropHiber
+		j := s.jobs.start("drivers_reset", "Festplatten-Treiber werden zurückgesetzt", "stick", false, func(ctx context.Context, j *Job) (any, error) {
+			return resetStorageDrivers(ctx, j, vol, drop)
+		})
+		return j.view(), nil
+	case "disk_flags":
+		vol, san, drop := b.Vol, b.SANOnline, b.DropHiber
+		j := s.jobs.start("disk_flags", "Schreibschutz der Platten wird aufgehoben", "stick", false, func(ctx context.Context, j *Job) (any, error) {
+			return clearDiskFlags(ctx, j, vol, san, drop)
+		})
+		return j.view(), nil
+	case "uefi_repair":
+		req := b.UEFI
+		if _, _, _, _, err := uefiPlan(ctx, req); err != nil {
+			return nil, bad(err.Error())
+		}
+		j := s.jobs.start("uefi_repair", "Windows-Start wird repariert", "stick", false, func(ctx context.Context, j *Job) (any, error) {
+			return uefiRepair(ctx, j, req)
+		})
+		return j.view(), nil
+	case "erase":
+		if b.Disk == nil {
+			return nil, bad("Platte fehlt")
+		}
+		disks, err := inventory(ctx, true)
+		if err != nil {
+			return nil, err
+		}
+		d := findDisk(disks, *b.Disk)
+		if d == nil || d.Stick {
+			return nil, bad("Diese Platte kann nicht gelöscht werden")
+		}
+		want := "LÖSCHEN"
+		if len(d.Serial) >= 4 {
+			want = strings.ToUpper(d.Serial[len(d.Serial)-4:])
+		}
+		if strings.ToUpper(strings.TrimSpace(b.SerialLast4)) != want {
+			return nil, bad("Die Eingabe passt nicht zur Seriennummer der Platte")
+		}
+		s.st.mu.Lock()
+		operator := ""
+		if s.st.cfg.Technician != nil {
+			operator = s.st.cfg.Technician.Name
+		}
+		s.st.mu.Unlock()
+		dd := *d
+		safe := !(d.Bus == "nvme" || d.Bus == "sata" || d.Bus == "sas")
+		j := s.jobs.start("erase", "Platte "+d.Model+" wird gelöscht", "stick", safe, func(ctx context.Context, j *Job) (any, error) {
+			return eraseDisk(ctx, j, &dd, operator)
 		})
 		return j.view(), nil
 	}

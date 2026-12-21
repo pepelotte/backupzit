@@ -421,3 +421,26 @@ func unlockBitLocker(ctx context.Context, vol, key string) error {
 	}
 	return nil
 }
+
+// saveNewFile writes a new text file (e.g. an erase report) to a volume.
+func saveNewFile(ctx context.Context, vol, name, text string) error {
+	if name == "" || strings.ContainsAny(name, `/\:*?"<>|`) {
+		return errors.New("ungültiger Name")
+	}
+	if err := makeWritable(ctx, vol, false); err != nil {
+		return err
+	}
+	_, full, err := volPath(vol, name)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("Datei nicht angelegt: %v", err)
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

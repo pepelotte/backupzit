@@ -14,5 +14,12 @@ Werkzeuge in dieser Fassung: Platten prüfen (Zustand per smartctl, Oberflächen
 Wiederherstellungsschlüssel), Registry des nicht laufenden Windows (hivexsh/hivexregedit).
 Vor jeder Änderung landet das Original unter `IT DOCS Wartung` auf derselben Partition.
 
+Etappe 2: Windows-Start reparieren (UEFI, wie bcdboot: Startdateien kopieren, vorhandene BCD
+anpassen oder aus `BCD-Template` neu bauen, `bootx64.efi`, Eintrag per efibootmgr),
+Festplatten-Treiber zurücksetzen (Start=0 für die Standard-Controller), Startpartition
+kennzeichnen und Schreibschutz aufheben (GPT-Merkmale per sfdisk, Partmgr-Attribute und
+SAN-Richtlinie in der Registry), Platte sicher löschen (NVMe Sanitize/Format, ATA Secure
+Erase, sonst einmal Nullen; Stichprobe, Löschprotokoll als HTML).
+
 Lokal testen ohne echte Platten: `ITDOCS_FAKE_DISKS=<datei.json> go run .` (Liste von `Disk` wie
 in `disks.go`).

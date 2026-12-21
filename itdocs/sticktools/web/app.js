@@ -19,6 +19,8 @@ function h(tag, attrs, ...kids) {
   }
   return el;
 }
+// put replaces the children of el, leaving out null and false.
+function put(el, ...kids) { el.replaceChildren(...kids.flat(Infinity).filter((x) => x != null && x !== false)); }
 async function api(path, body) {
   const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
   const r = await fetch('/api/' + path, opt);
@@ -258,14 +260,176 @@ views.tools = () => frame('Weitere Werkzeuge', [
   h('div', {class: 'grid2'},
     tcard('🗂', 'Dateien (Explorer)', 'Windows-Platten durchsuchen, Dateien kopieren, Textdateien bearbeiten.', () => go('files')),
     tcard('⚙', 'Registry von Windows', 'Registry des nicht laufenden Windows ansehen und ändern.', () => go('registry')),
-    tcard('⏻', 'Windows-Start reparieren (UEFI)', 'Schreibt Startdateien und Starteintrag neu, wie diskpart + bcdboot.', null, true),
-    tcard('⛁', 'Festplatten-Treiber zurücksetzen', 'Nach Wechsel AHCI ↔ RAID oder neuer Hardware.', null, true)),
+    tcard('⏻', 'Windows-Start reparieren (UEFI)', 'Schreibt Startdateien und Starteintrag neu, wie diskpart + bcdboot.', () => go('uefi')),
+    tcard('⛁', 'Festplatten-Treiber zurücksetzen', 'Nach Wechsel AHCI ↔ RAID oder neuer Hardware.', () => go('drivers'))),
   h('div', {class: 'sect'}, 'Platten'),
   h('div', {class: 'grid3'},
     tcard('♥', 'Platten prüfen', 'Zustand, Lebensdauer, Betriebsstunden und Oberflächentest.', () => go('health')),
-    tcard('◈', 'Startpartition und Schreibschutz', 'EFI kennzeichnen, „schreibgeschützt“ und „versteckt“ aufheben.', null, true),
-    tcard('⌫', 'Platte sicher löschen', 'SSD und Festplatte auf dem sicheren Weg, mit Protokoll.', null, true)),
+    tcard('◈', 'Startpartition und Schreibschutz', 'EFI kennzeichnen, „schreibgeschützt“ und „versteckt“ aufheben.', () => go('attrs')),
+    tcard('⌫', 'Platte sicher löschen', 'SSD und Festplatte auf dem sicheren Weg, mit Protokoll.', () => go('erase'))),
   h('div', {class: 'grid3'}, tcard('⇩', 'Dateien retten', 'Partition wiederherstellen, gelöschte Dateien, Tiefensuche.', null, true))]);
+
+// ---------- partition bar (as in the designs) ----------
+const kindColor = {efi: '#33507E', msr: '#3A3F4B', windows: '#B8691A', recovery: '#2D6B46', data: '#5B4A8F', other: '#3A3F4B'};
+function partName(p) {
+  if (p.kind === 'efi') return 'EFI-Start';
+  if (p.kind === 'msr') return 'MSR';
+  if (p.kind === 'recovery') return 'Recovery';
+  if (p.windows) return 'C: ' + p.windows;
+  return p.label || ('Partition ' + p.number);
+}
+function diskBar(d, sel, onpick) {
+  const parts = [];
+  let pos = 0;
+  const total = d.size_bytes || 1;
+  for (const p of d.partitions) {
+    if (p.offset_bytes - pos > total * 0.01) parts.push({free: true, size: p.offset_bytes - pos});
+    parts.push(p); pos = p.offset_bytes + p.size_bytes;
+  }
+  if (total - pos > total * 0.01) parts.push({free: true, size: total - pos});
+  return h('div', {style: 'display:flex;height:66px;border-radius:12px;overflow:hidden;gap:3px'}, ...parts.map((p) => {
+    const size = p.free ? p.size : p.size_bytes;
+    const flex = Math.max(size / total * 100, 4);
+    if (p.free) return h('div', {style: `flex:${flex};background:repeating-linear-gradient(45deg,#2A2E38 0 8px,#232730 8px 16px);display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:13px;color:#9AA0AC;overflow:hidden;white-space:nowrap`}, h('strong', {}, 'frei'), gb(size));
+    const isSel = sel && sel(p);
+    return h('div', {onclick: onpick ? () => onpick(p) : null, style: `flex:${flex};background:${kindColor[p.kind] || '#3A3F4B'};color:#fff;display:flex;flex-direction:column;justify-content:center;padding:0 10px;font-size:13px;overflow:hidden;white-space:nowrap;${onpick ? 'cursor:pointer;' : ''}${isSel ? 'outline:3px solid #F28C1B;outline-offset:-3px' : ''}`},
+      h('strong', {}, partName(p)), `${gb(p.size_bytes)} · ${p.fs || '–'}${p.attributes && p.attributes.length ? ' · ' + p.attributes.map((a) => ({readonly: 'schreibgeschützt', hidden: 'versteckt', no_letter: 'kein Buchstabe', required: 'System'})[a] || a).join(', ') : ''}`);
+  }));
+}
+function steps(i, names) {
+  return h('div', {class: 'steps'}, ...names.map((n, k) => h('span', {class: 'step' + (k === i ? ' cur' : (k < i ? ' done' : ''))}, (k < i ? '✓ ' : (k + 1) + ' ') + n)));
+}
+async function startJob(req, extra) {
+  try { const j = await withHiber((drop) => api('jobs', {...req, drop_hiber: drop})); go('job', {id: j.job_id, ...(extra || {})}); } catch (e) { toast(e.message, true); }
+}
+
+// ---------- Windows start (UEFI) ----------
+views.uefi = (a) => {
+  const st = a.st || (a.st = {win: null, entry: true, format: false});
+  const box = h('div', {class: 'main', style: 'gap:14px'});
+  (async () => {
+    let wins, disks;
+    try { [wins, disks] = await Promise.all([api('windows'), api('disks')]); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    if (!wins.length) { put(box, h('div', {class: 'card'}, h('strong', {}, 'Kein Windows gefunden'), h('div', {class: 'soft'}, 'Ist die Platte mit BitLocker verschlüsselt, zuerst unter „Dateien“ entsperren.'))); return; }
+    if (!st.win) st.win = wins[0].vol;
+    const w = wins.find((x) => x.vol === st.win) || wins[0];
+    const chk = await api('uefi/check?win_vol=' + encodeURIComponent(w.vol)).catch((e) => ({ok: false, error: e.message}));
+    const d = disks.find((x) => x.number === w.disk);
+    put(box, 
+      steps(0, ['Auswahl', 'Reparatur', 'Fertig']),
+      h('div', {class: 'card'},
+        h('div', {class: 'row between'}, h('div', {}, h('strong', {style: 'font-size:18px'}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d))),
+          wins.length > 1 ? h('select', {onchange: (e) => { st.win = e.target.value; render(); }}, ...wins.map((x) => h('option', {value: x.vol, selected: x.vol === w.vol}, `${x.name} · Platte ${x.disk} · Partition ${x.partition}`))) : null),
+        diskBar(d, (p) => p.number === w.partition || (chk.efi && chk.efi.disk === d.number && p.number === chk.efi.partition)),
+        h('div', {class: 'grid2'},
+          h('div', {class: 'kv'}, h('div', {class: 'k'}, 'Windows'), h('div', {class: 'v', style: 'font-size:16px'}, `${w.name} · Partition ${w.partition}`)),
+          h('div', {class: 'kv'}, h('div', {class: 'k'}, 'Startpartition (EFI)'), h('div', {class: 'v ' + (chk.efi ? '' : 'badt'), style: 'font-size:16px'}, chk.efi ? `Platte ${chk.efi.disk} · Partition ${chk.efi.partition} · ${chk.efi.fs || 'nicht lesbar'}` : 'nicht gefunden')))),
+      chk.ok ? null : h('div', {class: 'banner warn'}, chk.error || 'Nicht möglich'),
+      h('div', {class: 'card'},
+        h('label', {class: 'row'}, h('input', {type: 'checkbox', checked: st.entry, onchange: (e) => { st.entry = e.target.checked; }}), h('span', {}, 'Starteintrag „Windows Boot Manager“ im UEFI dieses Computers anlegen', chk.uefi_boot ? '' : h('span', {class: 'mute small'}, ' (Stick läuft nicht im UEFI-Modus: wird übersprungen)'))),
+        h('label', {class: 'row'}, h('input', {type: 'checkbox', checked: st.format, onchange: (e) => { st.format = e.target.checked; }}), h('span', {}, 'Startpartition neu formatieren ', h('span', {class: 'mute small'}, chk.efi && !chk.efi.readable ? '(nötig: sie ist nicht lesbar)' : '(nur wenn sie beschädigt ist)'))),
+        h('div', {class: 'mute small'}, 'Die bisherige Startkonfiguration bleibt als Sicherung auf der Startpartition (BCD.itdocs-…).')),
+      h('div', {class: 'row', style: 'justify-content:flex-end;margin-top:auto'},
+        h('button', {class: 'btn', onclick: back}, 'Zurück'),
+        h('button', {class: 'btn pri', disabled: !chk.ok, onclick: async () => {
+          if (st.format && !await confirmDlg('Startpartition formatieren?', 'Alles auf der Startpartition wird gelöscht und neu geschrieben. Andere Systeme auf dieser Platte (z. B. Linux) starten danach nicht mehr.', 'Formatieren und reparieren', true)) return;
+          startJob({tool: 'uefi_repair', uefi: {win_vol: w.vol, format_efi: st.format, boot_entry: st.entry}}, {kind: 'uefi'});
+        }}, 'Windows-Start reparieren')));
+  })();
+  return frame('Windows-Start reparieren', box);
+};
+
+// ---------- drivers ----------
+views.drivers = (a) => {
+  const st = a.st || (a.st = {win: null});
+  const box = h('div', {class: 'main', style: 'gap:14px'});
+  (async () => {
+    let wins;
+    try { wins = await api('windows'); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    if (!wins.length) { put(box, h('div', {class: 'card'}, h('strong', {}, 'Kein Windows gefunden'))); return; }
+    if (!st.win) st.win = wins[0].vol;
+    const w = wins.find((x) => x.vol === st.win) || wins[0];
+    let info;
+    try { info = await api('drivers?vol=' + encodeURIComponent(w.vol)); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    const off = info.drivers.filter((x) => !x.boot);
+    put(box, 
+      h('div', {class: 'card'}, h('div', {class: 'row between'}, h('strong', {style: 'font-size:18px'}, w.name + ` · Platte ${w.disk} · Partition ${w.partition}`),
+        wins.length > 1 ? h('select', {onchange: (e) => { st.win = e.target.value; render(); }}, ...wins.map((x) => h('option', {value: x.vol, selected: x.vol === w.vol}, x.name + ' · Platte ' + x.disk))) : null),
+        h('div', {class: 'soft'}, 'Startet Windows nach einem Wechsel von AHCI auf RAID (oder umgekehrt), nach dem Umstecken der Platte oder auf neuer Hardware nicht mehr (Bluescreen INACCESSIBLE_BOOT_DEVICE), fehlt meist der passende Festplatten-Treiber beim Start.'),
+        h('div', {class: 'mute small'}, 'Controller in diesem Computer: ' + (info.controllers.length ? info.controllers.join(' · ') : 'nicht erkannt'))),
+      h('div', {class: 'table', style: 'max-height:330px'},
+        h('div', {class: 'tr head', style: 'grid-template-columns:1.2fr 1fr 1.6fr'}, h('span', {}, 'TREIBER'), h('span', {}, 'START'), h('span', {}, 'ZUSTAND')),
+        ...info.drivers.map((x) => h('div', {class: 'tr', style: 'grid-template-columns:1.2fr 1fr 1.6fr;cursor:default'}, h('span', {class: 'code'}, x.name),
+          h('span', {class: 'mute'}, ({0: '0 · Boot', 1: '1 · System', 2: '2 · Automatisch', 3: '3 · Bei Bedarf', 4: '4 · Aus'})[x.start] || x.start),
+          h('span', {class: x.boot ? 'ok' : 'warn'}, x.boot ? 'startet beim Systemstart' : (x.override ? 'von Windows abgeschaltet' : 'startet nicht beim Systemstart'))))),
+      h('div', {class: 'row', style: 'justify-content:space-between;margin-top:auto'},
+        h('span', {class: 'mute small'}, 'Eigene Treiber (.inf) einbinden kommt mit einer der nächsten Versionen.'),
+        h('div', {class: 'row'}, h('button', {class: 'btn', onclick: back}, 'Zurück'),
+          h('button', {class: 'btn pri', disabled: !off.length, onclick: () => startJob({tool: 'drivers_reset', vol: w.vol})}, off.length ? `Standardtreiber einschalten (${off.length})` : 'Alles schon eingeschaltet'))));
+  })();
+  return frame('Festplatten-Treiber zurücksetzen', box);
+};
+
+// ---------- attributes ----------
+views.attrs = (a) => {
+  const st = a.st || (a.st = {disk: null, part: null});
+  const box = h('div', {class: 'main', style: 'gap:14px'});
+  (async () => {
+    let disks, wins;
+    try { [disks, wins] = await Promise.all([api('disks?fresh=1'), api('windows')]); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    disks = disks.filter((d) => !d.stick);
+    if (st.disk == null && disks.length) st.disk = disks[0].number;
+    const d = disks.find((x) => x.number === st.disk);
+    const p = d && d.partitions.find((x) => x.number === st.part);
+    const has = (x) => p && (p.attributes || []).includes(x);
+    const setAttr = async (set, clear) => {
+      try { await api('attributes', {disk: d.number, partition: p.number, set, clear}); toast('Geändert'); render(); } catch (e) { toast(e.message, true); }
+    };
+    put(box, 
+      h('div', {class: 'row'}, ...disks.map((x) => h('button', {class: 'btn' + (x.number === st.disk ? ' pri' : ''), onclick: () => { st.disk = x.number; st.part = null; render(); }}, `Platte ${x.number} · ${x.model}`))),
+      d ? h('div', {class: 'card'}, h('div', {}, h('strong', {style: 'font-size:18px'}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d))),
+        diskBar(d, (x) => x.number === st.part, (x) => { st.part = x.number; render(); }),
+        h('div', {class: 'mute small'}, 'Partition anklicken.')) : null,
+      p ? h('div', {class: 'card'}, h('strong', {}, `Partition ${p.number} · ${partName(p)} · ${gb(p.size_bytes)}`),
+        h('div', {class: 'grid2'},
+          h('button', {class: 'item', onclick: () => setAttr(['efi_type', 'no_letter'], [])}, h('div', {}, h('strong', {}, 'Als EFI-Startpartition kennzeichnen'), h('div', {class: 'mute small'}, p.kind === 'efi' ? 'ist schon EFI' : 'Typ „EFI-System“ und „kein Laufwerksbuchstabe“'))),
+          h('button', {class: 'item', onclick: () => setAttr([], ['readonly', 'hidden'])}, h('div', {}, h('strong', {}, 'Schreibschutz und „versteckt“ aufheben'), h('div', {class: 'mute small'}, has('readonly') || has('hidden') ? 'ist gesetzt' : 'ist nicht gesetzt'))))) : null,
+      h('div', {class: 'card'}, h('strong', {}, 'Platten in Windows wieder online und beschreibbar'),
+        h('div', {class: 'soft small'}, 'Windows merkt sich „offline“ und „schreibgeschützt“ je Platte in seiner Registry (diskpart: attributes disk clear readonly / online disk). Das hebt diese Merkmale für alle Platten auf.'),
+        h('label', {class: 'row small'}, h('input', {type: 'checkbox', id: 'san'}), 'Zusätzlich: neue Platten immer online (SAN-Richtlinie „OnlineAll“)'),
+        h('div', {class: 'row', style: 'justify-content:flex-end'}, ...wins.map((w) => h('button', {class: 'btn pri', onclick: () => startJob({tool: 'disk_flags', vol: w.vol, san_online: document.getElementById('san').checked})}, 'Aufheben für ' + w.name + ' (Platte ' + w.disk + ')')))));
+  })();
+  return frame('Startpartition und Schreibschutz', box);
+};
+
+// ---------- secure erase ----------
+views.erase = (a) => {
+  const st = a.st || (a.st = {disk: null});
+  const box = h('div', {class: 'main', style: 'gap:14px'});
+  (async () => {
+    let disks;
+    try { disks = (await api('disks?fresh=1')).filter((d) => !d.stick); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    if (st.disk == null && disks.length) st.disk = disks[0].number;
+    const d = disks.find((x) => x.number === st.disk);
+    const last4 = d && d.serial && d.serial.length >= 4 ? d.serial.slice(-4) : null;
+    const inp = h('input', {class: 'code', placeholder: last4 ? '4 Zeichen' : 'LÖSCHEN', style: 'width:200px;font-size:20px;text-transform:uppercase'});
+    const how = !d ? '' : d.bus === 'nvme' ? 'NVMe-SSD: Sanitize der Platte selbst (alle Zellen, auch Reserve). Dauert meist nur Minuten.'
+      : (d.bus === 'sata' || d.bus === 'sas') ? (d.rotational ? 'Festplatte: ATA Secure Erase der Platte, sonst einmal komplett mit Nullen. Dauert Stunden.' : 'SATA-SSD: ATA Secure Erase (alle Zellen, auch Reserve). Ist es gesperrt, einmal komplett mit Nullen.')
+      : 'Einmal komplett mit Nullen überschreiben (USB-Geräte geben die Lösch-Befehle der Platte meist nicht weiter).';
+    put(box, 
+      h('div', {class: 'list', style: 'max-height:250px'}, ...disks.map((x) => h('button', {class: 'item' + (x.number === st.disk ? ' sel' : ''), onclick: () => { st.disk = x.number; render(); }},
+        h('div', {class: 'grow'}, h('strong', {}, diskTitle(x)), h('div', {class: 'mute small'}, diskSub(x))),
+        h('span', {class: 'mute small'}, x.partitions.map((p) => partName(p)).join(' · '))))),
+      d ? h('div', {class: 'card'}, h('strong', {style: 'font-size:18px'}, 'So wird gelöscht'), h('div', {class: 'soft'}, how),
+        h('div', {class: 'mute small'}, 'Danach prüft der Stick eine Stichprobe von über 2.000 Stellen und erstellt ein Löschprotokoll.')) : null,
+      d ? h('div', {class: 'banner warn'}, h('div', {}, h('strong', {}, `Alles auf ${diskTitle(d)} wird endgültig gelöscht.`),
+        h('div', {}, last4 ? `Zur Bestätigung die letzten 4 Zeichen der Seriennummer eingeben: SN …${'•'.repeat(Math.max(0, d.serial.length - 4)).slice(0, 6)}${last4}` : 'Zur Bestätigung LÖSCHEN eingeben.')), inp) : null,
+      h('div', {class: 'row', style: 'justify-content:flex-end;margin-top:auto'},
+        h('button', {class: 'btn', onclick: back}, 'Zurück'),
+        h('button', {class: 'btn danger', disabled: !d, onclick: () => startJob({tool: 'erase', disk: d.number, serial_last4: inp.value}, {kind: 'erase', disk: d})}, d ? `Platte ${d.number} löschen` : 'Löschen')));
+  })();
+  return frame('Platte sicher löschen', box);
+};
 
 // ---------- disk health ----------
 views.health = (a) => {
@@ -289,7 +453,7 @@ async function showHealth(box, d) {
   let he = d.health;
   const draw = () => {
     const hs = he || {state: 'unknown', attributes: []};
-    box.replaceChildren(
+    put(box, 
       h('div', {class: 'row between'}, h('div', {}, h('strong', {style: 'font-size:19px'}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d) + (hs.firmware ? ' · Firmware ' + hs.firmware : ''))),
         h('span', {class: 'chip ' + healthCls[hs.state], style: 'font-size:17px'}, 'Zustand: ' + healthText[hs.state])),
       h('div', {class: 'grid3'},
@@ -317,10 +481,10 @@ views.job = (a) => {
   const upd = async () => {
     if (S.view !== 'job' || S.args.id !== a.id) return;
     let j;
-    try { j = await api('jobs/' + a.id); } catch (e) { box.replaceChildren(h('div', {class: 'badt'}, e.message)); return; }
+    try { j = await api('jobs/' + a.id); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
     const pr = j.progress || {};
     const map = j.result && j.result.map;
-    box.replaceChildren(
+    put(box, 
       h('div', {class: 'row between'}, h('strong', {style: 'font-size:19px'}, j.title), h('span', {class: 'mute'}, pr.text || '')),
       a.disk ? h('div', {class: 'mute small'}, diskTitle(a.disk) + ' · ' + diskSub(a.disk)) : null,
       map ? h('div', {class: 'map'}, ...[...map].map((c) => h('span', {class: c === '.' ? '' : c}))) : null,
@@ -330,12 +494,37 @@ views.job = (a) => {
       h('div', {class: 'row between'}, h('span', {class: j.state === 'failed' ? 'badt' : (j.state === 'done' ? 'ok' : 'soft')},
         ({running: pr.eta_seconds ? 'noch ca. ' + Math.ceil(pr.eta_seconds / 60) + ' Min.' : 'läuft …', done: 'Fertig', failed: 'Fehler: ' + (j.error || ''), cancelled: 'Abgebrochen'})[j.state] || j.state),
         j.state === 'running' ? h('button', {class: 'btn', onclick: async () => { await api(`jobs/${j.job_id}/cancel`, {}); }}, j.stop_requested ? 'Wird beendet …' : 'Abbrechen') : h('button', {class: 'btn pri', onclick: back}, 'Fertig')),
-      j.log && j.log.length ? h('div', {class: 'mute small'}, j.log.slice(-4).map((l) => h('div', {}, l.text))) : null);
+      j.result && j.result.steps ? h('div', {class: 'list'}, ...j.result.steps.map((x) => h('div', {class: 'item', style: 'cursor:default'},
+        h('span', {class: ({done: 'ok', skipped: 'mute', failed: 'warn'})[x.state]}, ({done: '✓', skipped: '–', failed: '!'})[x.state]), h('div', {}, h('strong', {}, x.name), x.text ? h('div', {class: 'mute small'}, x.text) : null)))) : null,
+      j.result && j.result.report && j.state !== 'running' ? eraseReport(j.result.report) : null,
+      j.state === 'done' && j.tool === 'uefi_repair' ? h('div', {class: 'banner ok'}, 'Jetzt den Stick abziehen und den Computer neu starten. Startet Windows nicht, im UEFI-Menü des Computers „Windows Boot Manager“ wählen.') : null,
+      j.log && j.log.length && !(j.result && j.result.steps) ? h('div', {class: 'mute small'}, j.log.slice(-4).map((l) => h('div', {}, l.text))) : null);
     if (j.state === 'running') setTimeout(upd, 1000);
   };
   setTimeout(upd, 10);
   return frame('Vorgang', box, 'Der Vorgang läuft weiter, auch wenn du zurückgehst');
 };
+
+function eraseReport(r) {
+  const rows = [['Platte', r.model], ['Seriennummer', r.serial || 'unbekannt'], ['Größe', gb(r.size_bytes)], ['Verfahren', r.method_text || r.method],
+    ['Beginn', dt(r.started_at)], ['Ende', dt(r.finished_at)], ['Durchgeführt von', r.operator || '–'],
+    ['Prüfung', r.verified_ok ? `Stichprobe von ${r.verified_samples} Stellen: keine Daten mehr` : 'nicht bestanden']];
+  const html = '<!doctype html><meta charset="utf-8"><title>Löschprotokoll</title><body style="font-family:sans-serif;max-width:720px;margin:40px auto">' +
+    '<h1>Löschprotokoll</h1><p>IT DOCS Restore-Stick</p><table cellpadding="6" border="1" style="border-collapse:collapse">' +
+    rows.map(([k, v]) => `<tr><th align="left">${k}</th><td>${String(v).replace(/[<&]/g, (c) => ({'<': '&lt;', '&': '&amp;'})[c])}</td></tr>`).join('') + '</table>' +
+    (r.note ? `<p>Hinweis: ${r.note}</p>` : '') + '</body>';
+  return h('div', {class: 'card'}, h('strong', {style: 'font-size:18px'}, 'Löschprotokoll'),
+    h('div', {class: 'grid2 small'}, ...rows.map(([k, v]) => h('div', {}, h('span', {class: 'mute'}, k + ': '), String(v)))),
+    h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: async () => {
+      const vols = (await api('fs/volumes')).filter((v) => !v.locked && !v.windows);
+      if (!vols.length) { toast('Bitte einen USB-Stick einstecken', true); return; }
+      modal(h('h2', {}, 'Protokoll speichern auf …'), h('div', {class: 'list'}, ...vols.map((v) => h('button', {class: 'item', onclick: async () => {
+        closeModal();
+        const name = `Loeschprotokoll ${(r.serial || 'Platte').replace(/[^A-Za-z0-9_-]/g, '')} ${new Date().toISOString().slice(0, 10)}.html`;
+        try { await api('fs/savefile', {Vol: v.id, Name: name, Text: html}); toast('Gespeichert: ' + name); } catch (e) { toast(e.message, true); }
+      }}, h('div', {}, h('strong', {}, v.name), h('div', {class: 'mute small'}, v.disk))))), h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen')));
+    }}, 'Protokoll auf USB-Stick speichern')));
+}
 
 // ---------- explorer ----------
 views.files = (a) => {
