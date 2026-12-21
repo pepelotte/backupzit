@@ -30,3 +30,16 @@ device-mapper-Arbeitskopie im RAM, die die Quelle nie verändert; neue Kennungen
 von BCD und MountedDevices) und Partitionen bearbeiten (verkleinern, vergrößern, verschieben,
 anlegen, löschen, formatieren, umbenennen; die alte Partitionstabelle liegt danach unter
 `/run/itdocs/ptbackup/`).
+
+Etappe 4: Dateien retten. Abbild per ddrescue (als Datei im Ordner „IT DOCS Rettung“ oder
+1:1 auf eine Platte, drei Durchgänge, Mapfile zum Fortsetzen, Karte wie beim Oberflächentest).
+Partition wiederherstellen: eigene Suche nach NTFS-, FAT32- und exFAT-Startbereichen und ihren
+Sicherungen über die ganze Quelle, Reparatur des Startbereichs aus der Sicherung und Eintrag in
+die Partitionstabelle (alte Werte unter `/run/itdocs/ptbackup/`). Suche mit drei Werkzeugen,
+die die Quelle nur lesen: 1 RecuperaBit (über `itdocs-recuperabit`, nur Tiefensuche), 2 The
+Sleuth Kit (`fls`/`icat`), 3 PhotoRec (nur Tiefensuche, Funde im Arbeitsordner). Funde werden
+zusammengeführt (gleicher Pfad und Größe = eine Datei; ein Fund ohne Namen wird ausgeblendet,
+wenn es eine Datei mit Namen gleicher Größe und Endung gibt). Rettungs-Explorer mit Ordnern,
+Dateitypen und Filtern; gerettet wird nie auf die Quellplatte.
+
+Lokaler Test der ganzen Kette: `ITDOCS_RB=<wrapper> ITDOCS_RESCUE_IMG=<bild.img> go test -run RescueOnImage`.

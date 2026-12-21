@@ -365,6 +365,56 @@ func (s *server) route(r *http.Request) (any, error) {
 		}
 		return map[string]any{}, wrapBad(saveNewFile(ctx, b.Vol, b.Name, b.Text))
 
+	// --- data rescue ---
+	case p == "rescue/sources" && get:
+		disks, err := inventory(ctx, q.Get("fresh") == "1")
+		if err != nil {
+			return nil, err
+		}
+		ds := []*Disk{}
+		for _, d := range disks {
+			if !d.Stick {
+				ds = append(ds, d)
+			}
+		}
+		return map[string]any{"disks": ds, "images": images(ctx), "searches": searches(ctx)}, nil
+	case p == "rescue/image/check" && post:
+		req, err := body[imageRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		pl, err := planImage(ctx, req)
+		if err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}, nil
+		}
+		res := map[string]any{"ok": true, "resume": pl.Resume, "target": pl.Display, "size_bytes": pl.Src.Size}
+		if pl.Dst != nil {
+			res["confirm_hint"] = len(pl.Dst.Serial) >= 4
+		}
+		return res, nil
+	case p == "rescue/recover" && post:
+		req, err := body[recoverRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		if j := s.jobs.running(); j != nil {
+			return nil, bad("Es läuft schon ein Vorgang: " + j.Title)
+		}
+		done, err := recoverPartition(ctx, req)
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"done": done}, nil
+	case p == "rescue/list" && get:
+		m, err := findSearch(ctx, q.Get("search"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		idx := searchIndex(m)
+		res := idx.list(listQuery{View: q.Get("view"), Part: q.Get("part"), Path: q.Get("path"), Type: q.Get("type"), Filter: q.Get("filter"), Q: q.Get("q")})
+		res["search"] = m
+		return res, nil
+
 	// --- registry ---
 	case p == "reg/hives" && get:
 		h, err := hives(q.Get("vol"))
@@ -419,18 +469,21 @@ func (s *server) disk(ctx context.Context, num string) (*Disk, error) {
 }
 
 type jobRequest struct {
-	Tool        string       `json:"tool"`
-	Disk        *int         `json:"disk"`
-	Vol         string       `json:"vol"`
-	Paths       []string     `json:"paths"`
-	TargetVol   string       `json:"target_vol"`
-	Target      string       `json:"target_path"`
-	DropHiber   bool         `json:"drop_hiber"`
-	SANOnline   bool         `json:"san_online"`
-	SerialLast4 string       `json:"serial_last4"`
-	UEFI        uefiRequest  `json:"uefi"`
-	Clone       cloneRequest `json:"clone"`
-	Parts       partRequest  `json:"parts"`
+	Tool        string            `json:"tool"`
+	Disk        *int              `json:"disk"`
+	Vol         string            `json:"vol"`
+	Paths       []string          `json:"paths"`
+	TargetVol   string            `json:"target_vol"`
+	Target      string            `json:"target_path"`
+	DropHiber   bool              `json:"drop_hiber"`
+	SANOnline   bool              `json:"san_online"`
+	SerialLast4 string            `json:"serial_last4"`
+	UEFI        uefiRequest       `json:"uefi"`
+	Clone       cloneRequest      `json:"clone"`
+	Parts       partRequest       `json:"parts"`
+	Image       imageRequest      `json:"image"`
+	Rescue      searchRequest     `json:"rescue"`
+	RescueCopy  rescueCopyRequest `json:"rescue_copy"`
 }
 
 func (s *server) startJob(r *http.Request) (any, error) {
@@ -481,6 +534,57 @@ func (s *server) startJob(r *http.Request) (any, error) {
 		}
 		j := s.jobs.start("partitions", "Partitionen werden geändert", "stick", false, func(ctx context.Context, j *Job) (any, error) {
 			return runPartitions(ctx, j, req)
+		})
+		return j.view(), nil
+	case "rescue_image":
+		req := b.Image
+		pl, err := planImage(ctx, req)
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		if pl.Dst != nil && strings.ToUpper(strings.TrimSpace(req.SerialLast4)) != confirmWord(pl.Dst) {
+			return nil, bad("Die Eingabe passt nicht zur Seriennummer der Zielplatte")
+		}
+		j := s.jobs.start("rescue_image", "Abbild von "+pl.Src.Model, "stick", true, func(ctx context.Context, j *Job) (any, error) {
+			return runImage(ctx, j, req)
+		})
+		return j.view(), nil
+	case "partition_scan":
+		src := b.Rescue.Source
+		if _, err := openSource(ctx, src); err != nil {
+			return nil, bad(err.Error())
+		}
+		j := s.jobs.start("partition_scan", "Partitionen werden gesucht", "stick", true, func(ctx context.Context, j *Job) (any, error) {
+			return runPartitionScan(ctx, j, src)
+		})
+		return j.view(), nil
+	case "rescue_search":
+		req := b.Rescue
+		if _, err := openSource(ctx, req.Source); err != nil {
+			return nil, bad(err.Error())
+		}
+		title := "Gelöschte Dateien werden gesucht"
+		switch req.Mode {
+		case "deleted":
+		case "deep":
+			title = "Tiefensuche"
+			if req.TargetVol == "" {
+				return nil, bad("Für die Tiefensuche wird ein Arbeitsordner auf einer anderen Platte gebraucht")
+			}
+		default:
+			return nil, bad("unbekannte Suche")
+		}
+		j := s.jobs.start("rescue_search", title, "stick", true, func(ctx context.Context, j *Job) (any, error) {
+			return runSearch(ctx, j, req)
+		})
+		return j.view(), nil
+	case "rescue_copy":
+		req := b.RescueCopy
+		if req.TargetVol == "" {
+			return nil, bad("Ziel fehlt")
+		}
+		j := s.jobs.start("rescue_copy", "Dateien werden gerettet", "stick", true, func(ctx context.Context, j *Job) (any, error) {
+			return runRescueCopy(ctx, j, req)
 		})
 		return j.view(), nil
 	case "drivers_reset":

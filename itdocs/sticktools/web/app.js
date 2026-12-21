@@ -268,7 +268,7 @@ views.tools = () => frame('Weitere Werkzeuge', [
     tcard('♥', 'Platten prüfen', 'Zustand, Lebensdauer, Betriebsstunden und Oberflächentest.', () => go('health')),
     tcard('◈', 'Startpartition und Schreibschutz', 'EFI kennzeichnen, „schreibgeschützt“ und „versteckt“ aufheben.', () => go('attrs')),
     tcard('⌫', 'Platte sicher löschen', 'SSD und Festplatte auf dem sicheren Weg, mit Protokoll.', () => go('erase'))),
-  h('div', {class: 'grid3'}, tcard('⇩', 'Dateien retten', 'Partition wiederherstellen, gelöschte Dateien, Tiefensuche.', null, true))]);
+  h('div', {class: 'grid3'}, tcard('⇩', 'Dateien retten', 'Partition wiederherstellen, gelöschte Dateien, Tiefensuche.', () => go('rescue')))]);
 
 // ---------- partition bar (as in the designs) ----------
 const kindColor = {efi: '#33507E', msr: '#3A3F4B', windows: '#B8691A', recovery: '#2D6B46', data: '#5B4A8F', other: '#3A3F4B'};

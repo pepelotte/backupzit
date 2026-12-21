@@ -25,6 +25,7 @@ type volume struct {
 	ID       string `json:"id"` // device name, e.g. nvme0n1p3
 	Name     string `json:"name"`
 	Disk     string `json:"disk"`
+	DiskNum  int    `json:"disk_number"`
 	FS       string `json:"fs"`
 	Size     uint64 `json:"size_bytes"`
 	Used     uint64 `json:"used_bytes"`
@@ -47,7 +48,7 @@ func volumes(ctx context.Context) ([]volume, error) {
 			}
 			if p.BitLocker == "locked" && isMounted("/mnt/itdocs/bitlocker-"+filepath.Base(p.Path)) {
 				mp := "/mnt/itdocs/bitlocker-" + filepath.Base(p.Path)
-				out = append(out, volume{ID: "bitlocker-" + filepath.Base(p.Path), Name: "BitLocker (entsperrt)", Disk: fmt.Sprintf("%s · %s", d.Model, gb(d.Size, d.Size)),
+				out = append(out, volume{ID: "bitlocker-" + filepath.Base(p.Path), Name: "BitLocker (entsperrt)", DiskNum: d.Number, Disk: fmt.Sprintf("%s · %s", d.Model, gb(d.Size, d.Size)),
 					FS: "ntfs", Size: p.Size, Windows: windowsName(mp), Writable: isMountedRW(mp)})
 				continue
 			}
@@ -66,7 +67,7 @@ func volumes(ctx context.Context) ([]volume, error) {
 				name = fmt.Sprintf("Partition %d", p.Number)
 			}
 			mp := mountDir(p.Path)
-			out = append(out, volume{ID: filepath.Base(p.Path), Name: name, Disk: fmt.Sprintf("%s · %s", d.Model, gb(d.Size, d.Size)),
+			out = append(out, volume{ID: filepath.Base(p.Path), Name: name, DiskNum: d.Number, Disk: fmt.Sprintf("%s · %s", d.Model, gb(d.Size, d.Size)),
 				FS: p.FS, Size: p.Size, Used: p.Used, Windows: p.Windows, Locked: p.BitLocker == "locked",
 				Writable: isMountedRW(mp), Stick: d.Stick})
 		}

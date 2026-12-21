@@ -59,7 +59,18 @@ CHROOT
 
 install -m 0755 "$AGENT" "$ROOT/usr/local/bin/backupzit-agent"
 install -m 0755 "$TOOLS" "$ROOT/usr/local/bin/itdocs-tools"
-for f in itdocs-stick-screen itdocs-rconfig itdocs-kiosk itdocs-gui itdocs-mesh; do
+# RecuperaBit (GPLv3, pure Python) rebuilds NTFS folders for the deep
+# search. Pinned version, checked against its known SHA-256.
+RB_VERSION=1.1.6.post1
+RB_SHA256=d60870471a43892c9e3dbf3e1d82e4736e1d546d41c3c675e8f2ca6b8ce86997
+RB_TMP=$(mktemp -d)
+python3 -m pip download --quiet --no-deps --only-binary=:all: -d "$RB_TMP" "recuperabit==$RB_VERSION"
+RB_WHL=$(ls "$RB_TMP"/*.whl)
+echo "$RB_SHA256  $RB_WHL" | sha256sum -c -
+mkdir -p "$ROOT/usr/local/lib/itdocs/recuperabit"
+python3 -m zipfile -e "$RB_WHL" "$ROOT/usr/local/lib/itdocs/recuperabit"
+rm -rf "$RB_TMP"
+for f in itdocs-stick-screen itdocs-rconfig itdocs-kiosk itdocs-gui itdocs-mesh itdocs-recuperabit; do
     install -m 0755 "$SRC/$f" "$ROOT/usr/local/bin/$f"
 done
 install -m 0644 "$SRC"/systemd/*.service "$ROOT/etc/systemd/system/"

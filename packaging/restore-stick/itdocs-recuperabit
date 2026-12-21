@@ -1,0 +1,113 @@
+#!/usr/bin/python3
+"""Drive RecuperaBit (NTFS reconstruction) for the IT DOCS restore stick.
+
+  itdocs-recuperabit scan <image> <workdir>
+      Scans every sector, prints "PROGRESS <0-100>" lines, saves the found
+      MFT positions (workdir/rb.pickle) and writes all files of every found
+      partition as JSON lines to workdir/rb-files.jsonl.
+  itdocs-recuperabit restore <image> <workdir> <dest> <part-offset> <id> [<id> …]
+      Restores files (folders recursively) of one partition to <dest>.
+"""
+import json
+import logging
+import os
+import pickle
+import sys
+
+sys.path.insert(0, "/usr/local/lib/itdocs/recuperabit")
+
+from recuperabit import logic, utils
+from recuperabit.fs.ntfs import NTFSScanner
+
+logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
+SECTOR = 512
+BLOCK = 2048  # sectors read at once
+
+
+def scanners_for(image, indexes, total=None):
+    scanner = NTFSScanner(image)
+    done = 0
+    last = -1
+    if indexes is None:  # full scan, in blocks for speed
+        pos = 0
+        while True:
+            image.seek(pos * SECTOR)
+            data = image.read(BLOCK * SECTOR)
+            if not data:
+                break
+            n = len(data) // SECTOR
+            for i in range(n):
+                if scanner.feed(pos + i, data[i * SECTOR:(i + 1) * SECTOR]) is not None:
+                    found.append(pos + i)
+            pos += n
+            done = pos
+            if total:
+                pct = min(99, done * 100 // total)
+                if pct != last:
+                    print("PROGRESS %d" % pct, flush=True)
+                    last = pct
+    else:
+        for index in indexes:
+            sector = utils.sectors(image, index, 1, fill=False)
+            if sector:
+                scanner.feed(index, sector)
+    return scanner
+
+
+found = []
+
+
+def main():
+    cmd, path, work = sys.argv[1], sys.argv[2], sys.argv[3]
+    image = open(path, "rb")
+    image.seek(0, os.SEEK_END)
+    total = image.tell() // SECTOR
+    image.seek(0)
+    save = os.path.join(work, "rb.pickle")
+    if cmd == "scan":
+        scanner = scanners_for(image, None, total)
+        with open(save, "wb") as f:
+            pickle.dump(found, f)
+        parts = scanner.get_partitions()
+        with open(os.path.join(work, "rb-files.jsonl"), "w") as out:
+            for offset, part in parts.items():
+                part.rebuild()
+                for index, obj in part.files.items():
+                    if obj.name is None:
+                        continue
+                    try:
+                        full = obj.full_path(part)
+                    except Exception:
+                        full = obj.name
+                    mtime = obj.mac.get("modification") if obj.mac else None
+                    out.write(json.dumps({
+                        "part": offset, "id": index, "parent": obj.parent, "name": obj.name,
+                        "path": full, "size": obj.size or 0, "mtime": str(mtime) if mtime else None,
+                        "dir": bool(obj.is_directory), "deleted": bool(obj.is_deleted), "ghost": bool(obj.is_ghost),
+                    }) + "\n")
+        print("PROGRESS 100", flush=True)
+    elif cmd == "restore":
+        dest, offset, ids = sys.argv[4], int(sys.argv[5]), [int(x) for x in sys.argv[6:]]
+        with open(save, "rb") as f:
+            indexes = pickle.load(f)
+        scanner = scanners_for(image, indexes)
+        parts = scanner.get_partitions()
+        part = parts.get(offset)
+        if part is None:
+            print("partition not found", file=sys.stderr)
+            sys.exit(2)
+        part.rebuild()
+        os.makedirs(dest, exist_ok=True)
+        for i in ids:
+            node = part.get(i)
+            if node is None:
+                print("MISSING %d" % i, flush=True)
+                continue
+            logic.recursive_restore(node, part, dest)
+            print("DONE %d" % i, flush=True)
+    else:
+        sys.exit("unknown command")
+
+
+if __name__ == "__main__":
+    main()
