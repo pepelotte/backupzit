@@ -85,6 +85,23 @@ type PollRequest struct {
 	// Time is the agent's clock in unix milliseconds when it sent the poll
 	// (0.44.0 and newer); the console warns when it is off.
 	Time int64 `json:"time,omitempty"`
+	// Tools is the state of the restore stick's tools (JSON object), sent
+	// when it changed; Replies answer Messages of earlier polls.
+	Tools   json.RawMessage `json:"tools,omitempty"`
+	Replies []AgentReply    `json:"replies,omitempty"`
+}
+
+// AgentMessage is a request from management tools to the agent (the
+// restore stick's tools), delivered with a poll.
+type AgentMessage struct {
+	ID   int64           `json:"id"`
+	Body json.RawMessage `json:"body"`
+}
+
+// AgentReply answers an AgentMessage.
+type AgentReply struct {
+	ID   int64           `json:"id"`
+	Body json.RawMessage `json:"body"`
 }
 
 // PollResponse returns work for the agent.
@@ -97,6 +114,8 @@ type PollResponse struct {
 	// Cancel lists running runs of the agent to stop (cancelled in the
 	// console or over their job's time limit).
 	Cancel []int64 `json:"cancel,omitempty"`
+	// Messages for the restore stick's tools (see AgentMessage).
+	Messages []AgentMessage `json:"messages,omitempty"`
 }
 
 // Run kinds.

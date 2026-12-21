@@ -92,6 +92,15 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 	}
 	s.clocks.seen(a.ID, req.Time, s.clock())
 	resp := api.PollResponse{PollIntervalSec: s.PollInterval}
+	if a.Recovery {
+		// Restore sticks answer requests of the management tools: poll
+		// often, and hand out the waiting requests.
+		resp.PollIntervalSec = min(s.PollInterval, 5)
+		s.store.saveReplies(r.Context(), a.ID, req.Replies)
+		if m, err := s.store.takeMessages(r.Context(), a.ID); err == nil {
+			resp.Messages = m
+		}
+	}
 	if req.WantStatus {
 		if st, err := s.agentStatus(r.Context(), a.ID); err == nil {
 			resp.Status = st

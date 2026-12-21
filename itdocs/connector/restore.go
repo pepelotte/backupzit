@@ -87,6 +87,7 @@ type restoreState struct {
 	Sticks    []*stickRec    `json:"sticks"`
 	Restores  []*restoreRec  `json:"restores"`
 	NextStick map[string]int `json:"next_stick"` // per customer
+	ToolJobs  []*toolJobRec  `json:"tool_jobs"`
 }
 
 type restoreStore struct {
@@ -811,7 +812,16 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 		if err := c.bz.call(ctx, http.MethodGet, fmt.Sprintf("/agents/%d", toInt(a["id"])), nil, &full); err != nil {
 			full = a
 		}
-		ras = append(ras, c.restoreAgentState(cust, stickID, full, busy[toInt(a["id"])]))
+		ra := c.restoreAgentState(cust, stickID, full, busy[toInt(a["id"])])
+		ras = append(ras, ra)
+		if tools, ok := full["tools"].(map[string]any); ok {
+			owner, _ := ra["customer_id"].(string)
+			c.rs.mu.Lock()
+			if c.mergeToolJobs(owner, toInt(a["id"]), tools) {
+				_ = c.rs.save()
+			}
+			c.rs.mu.Unlock()
+		}
 	}
 	c.forgetTechBindings(onlineAgents)
 	active := false
@@ -883,7 +893,12 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 	if changed {
 		_ = c.rs.save()
 	}
-	return map[string]any{"kind": "restore", "at": now.UTC().Format(time.RFC3339),
+	toolJobs, toolsActive, toolsChanged := c.toolJobsView(onlineAgents)
+	if toolsChanged {
+		_ = c.rs.save()
+	}
+	active = active || toolsActive
+	return map[string]any{"kind": "restore", "at": now.UTC().Format(time.RFC3339), "tool_jobs": toolJobs,
 		"virtualization": map[string]any{"available": false, "reason": "not_configured"},
 		"restore_agents": ras, "sticks": sticks, "restores": restores, "vms": []any{}, "gateways": []any{},
 		"tests": map[string]any{"settings": []any{}, "results": []any{}}}, active, nil
@@ -966,6 +981,9 @@ func (c *connector) restoreAgentState(customer, stickID string, a map[string]any
 			"partitions": parts})
 	}
 	m["disks"] = disks
+	if tools, ok := a["tools"].(map[string]any); ok {
+		applyTools(m, tools)
+	}
 	return m
 }
 

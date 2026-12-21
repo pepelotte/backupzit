@@ -27,8 +27,10 @@ import (
 var webFS embed.FS
 
 type server struct {
-	st   *stickState
-	jobs *jobManager
+	st          *stickState
+	jobs        *jobManager
+	remoteToken string
+	remoteAt    time.Time // last request of the app (under st.mu)
 }
 
 func main() {
@@ -40,8 +42,13 @@ func main() {
 		fmt.Println(s.view()["kind"])
 		return
 	}
-	s := &server{st: &stickState{}, jobs: &jobManager{jobs: map[string]*Job{}}}
+	s := &server{st: &stickState{}, jobs: &jobManager{jobs: map[string]*Job{}}, remoteToken: newRemoteToken()}
 	s.st.reload()
+	go func() {
+		for range time.Tick(2 * time.Second) {
+			s.maintenanceTick()
+		}
+	}()
 	go func() {
 		for range time.Tick(10 * time.Second) {
 			s.st.reload()
@@ -60,6 +67,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("/api/", s.api)
+	mux.HandleFunc("/api/remote", s.remote)
+	mux.HandleFunc("/api/remote/state", s.remote)
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("itdocs-tools listening on %s", *addr)
 	log.Fatal(srv.ListenAndServe())
@@ -164,7 +173,11 @@ func (s *server) route(r *http.Request) (any, error) {
 	case p == "maintenance/end" && post:
 		_ = os.WriteFile(maintEndedPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
 		_ = exec.Command("systemctl", "stop", "itdocs-mesh.service", "meshagent.service").Run()
+		if j := s.jobs.running(); j != nil && j.Origin == "app" {
+			j.requestCancel() // at once or at the next safe point
+		}
 		s.st.reload()
+		s.maintenanceTick()
 		return map[string]any{}, nil
 
 	// --- network ---

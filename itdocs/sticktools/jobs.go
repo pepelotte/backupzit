@@ -16,7 +16,8 @@ type Job struct {
 	Tool       string     `json:"tool"`
 	Title      string     `json:"title"`
 	Origin     string     `json:"origin"` // stick | app
-	State      string     `json:"state"`  // queued | running | done | failed | cancelled
+	By         string     `json:"started_by"`
+	State      string     `json:"state"` // queued | running | done | failed | cancelled
 	StartedAt  string     `json:"started_at"`
 	FinishedAt string     `json:"finished_at,omitempty"`
 	Percent    *int       `json:"percent"`
@@ -55,8 +56,16 @@ func newID() string {
 // start runs fn in the background. safeCancel tells whether cancelling may
 // interrupt the tool at any point (read-only or copy work).
 func (m *jobManager) start(tool, title, origin string, safeCancel bool, fn func(ctx context.Context, j *Job) (any, error)) *Job {
+	return m.startAs("", tool, title, origin, "", safeCancel, fn)
+}
+
+// startAs starts a job with a given id (from the app) and who started it.
+func (m *jobManager) startAs(id, tool, title, origin, by string, safeCancel bool, fn func(ctx context.Context, j *Job) (any, error)) *Job {
+	if id == "" || len(id) > 64 {
+		id = newID()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	j := &Job{ID: newID(), Tool: tool, Title: title, Origin: origin, State: "running",
+	j := &Job{ID: id, Tool: tool, Title: title, Origin: origin, By: by, State: "running",
 		StartedAt: time.Now().UTC().Format(time.RFC3339), Log: []logEntry{}, cancel: cancel, safeCancel: safeCancel}
 	m.mu.Lock()
 	m.jobs[j.ID] = j
@@ -128,7 +137,7 @@ func (m *jobManager) running() *Job {
 func (j *Job) view() map[string]any {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return map[string]any{"job_id": j.ID, "tool": j.Tool, "title": j.Title, "origin": j.Origin, "state": j.State,
+	return map[string]any{"job_id": j.ID, "tool": j.Tool, "title": j.Title, "origin": j.Origin, "started_by": j.By, "state": j.State,
 		"started_at": j.StartedAt, "finished_at": j.FinishedAt, "progress": map[string]any{"percent": j.Percent,
 			"text": j.Text, "eta_seconds": j.ETASeconds}, "log": j.Log, "result": j.Result, "error": nullable(j.Error),
 		"safe_cancel": j.safeCancel, "stop_requested": j.stop}

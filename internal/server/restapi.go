@@ -212,6 +212,8 @@ type apiAgent struct {
 	// UUID identifies the agent; Facts describe its machine (as reported).
 	UUID  string          `json:"uuid"`
 	Facts json.RawMessage `json:"facts,omitempty"`
+	// Tools: the state of the restore stick's tools (as reported).
+	Tools json.RawMessage `json:"tools,omitempty"`
 }
 
 type apiJob struct {
@@ -276,7 +278,7 @@ type apiRun struct {
 func toAPIAgent(a Agent) apiAgent {
 	return apiAgent{ID: a.ID, Hostname: a.Hostname, OS: a.OS + "/" + a.Arch, Version: a.Version, Online: a.Online(), LastSeen: a.LastSeen,
 		Recovery: a.Recovery, LocalIPs: a.LocalIPs, SeenFrom: a.RemoteAddr, Enrolled: a.EnrolledAt, MaxRuns: max(a.MaxRuns, 1), EnrollLabel: a.EnrollLabel,
-		UUID: a.UUID, Facts: a.Facts}
+		UUID: a.UUID, Facts: a.Facts, Tools: a.Tools}
 }
 
 func toAPIJob(j Job) apiJob {

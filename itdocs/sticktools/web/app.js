@@ -71,7 +71,7 @@ let lastSig = '';
 async function poll() {
   try { S.state = await api('state'); } catch (e) { /* tool engine restarting */ }
   const st = S.state || {};
-  const sig = JSON.stringify([st.configured, st.kind, st.agent_state, st.pairing_code, (st.network || {}).ip, (st.network || {}).nics, st.agent_detail]);
+  const sig = JSON.stringify([st.configured, st.kind, st.agent_state, st.pairing_code, (st.network || {}).ip, (st.network || {}).nics, st.agent_detail, st.maintenance]);
   if (S.view === 'home' && sig !== lastSig) render();
   else renderFrame();
   lastSig = sig;
@@ -153,6 +153,7 @@ views.home = () => {
       netButtons()));
   }
   const connected = st.agent_state === 'connected';
+  if (st.maintenance && st.maintenance.active) return maintenanceHome(st);
   if (st.kind !== 'technician') return customerHome(st, connected);
   const banner = connected
     ? h('div', {class: 'banner ok'}, h('div', {}, h('strong', {style: 'font-size:19px'}, 'Mit IT DOCS verbunden'),
@@ -167,6 +168,26 @@ views.home = () => {
       tile('⚙', 'Weitere Werkzeuge', 'Platten prüfen, Dateien, Registry und mehr.', 'geht ohne Netzwerk', true, () => go('tools')))],
     'Maus oder Tastatur · [N] Netzwerk · [A] Ausschalten');
 };
+
+const HELMET = '<svg width="190" height="150" viewBox="0 0 190 150" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M30 104 C30 58 58 30 95 30 C132 30 160 58 160 104 Z" fill="#F28C1B"/><path d="M80 31 L86 104 L104 104 L110 31 C104 30 86 30 80 31 Z" fill="#FFB25E"/><rect x="14" y="100" width="162" height="18" rx="9" fill="#C96A0C"/><g transform="translate(118 72) rotate(40)"><rect x="-6" y="0" width="12" height="62" rx="5" fill="#ECEEF2"/><path d="M-17 -6 a17 17 0 1 0 34 0 l-8 0 l0 9 l-18 0 l0 -9 Z" fill="#ECEEF2"/></g><g transform="translate(70 80) rotate(-40)"><rect x="-5" y="0" width="10" height="56" rx="4" fill="#9AA0AC"/><rect x="-11" y="-14" width="22" height="18" rx="4" fill="#B8BDC8"/></g></svg>';
+// maintenanceHome: IT DOCS works on this computer from the management app.
+function maintenanceHome(st) {
+  const m = st.maintenance;
+  const since = m.since ? new Date(m.since).toLocaleTimeString('de-DE', {hour: '2-digit', minute: '2-digit'}) + ' Uhr' : '';
+  const end = async () => {
+    if (!await confirmDlg('Wartung beenden?', 'IT DOCS kann danach nichts mehr an diesem Computer ändern, bis der Stick neu gestartet wird. Ein laufender Vorgang wird an der nächsten sicheren Stelle beendet.', 'Wartung beenden', true)) return;
+    try { await api('maintenance/end', {}); toast('Wartung beendet'); } catch (e) { toast(e.message, true); }
+  };
+  return frame('Restore-Stick', h('div', {class: 'center', style: 'gap:22px'},
+    h('div', {html: HELMET}),
+    h('div', {class: 'big'}, 'IT DOCS führt eine Wartung durch'),
+    h('div', {class: 'soft', style: 'font-size:19px'}, m.by ? ['Techniker: ', h('strong', {style: 'color:#fff'}, m.by), since ? ' · seit ' + since : '', ' · Bitte den Rechner nicht ausschalten.'] : 'Bitte den Rechner nicht ausschalten.'),
+    m.title ? h('div', {class: 'card', style: 'width:640px;text-align:left'},
+      h('div', {class: 'row between'}, h('strong', {style: 'font-size:18px'}, m.title + ' …'), m.percent != null ? h('span', {class: 'mute'}, m.percent + ' %') : null),
+      m.percent != null ? h('div', {class: 'bar'}, h('div', {style: `width:${m.percent}%`})) : h('div', {class: 'bar ind'}, h('div'))) : null,
+    h('button', {class: 'btn', onclick: end}, 'Wartung beenden')),
+  'Die Wartung lässt sich jederzeit beenden · alle Schritte werden protokolliert');
+}
 
 function customerHome(st, connected) {
   if (connected) {

@@ -426,6 +426,8 @@ type Agent struct {
 	EnrollLabel string
 	// Facts the agent reports about its machine (JSON object).
 	Facts json.RawMessage
+	// Tools is the state of the restore stick's tools (JSON object).
+	Tools json.RawMessage
 }
 
 // Disks decodes the reported disk inventory.
@@ -442,11 +444,11 @@ func (a Agent) Online() bool {
 	return a.LastSeen != nil && time.Since(*a.LastSeen) < 3*time.Minute
 }
 
-const agentCols = `id, uuid, hostname, repo_dir, os, arch, version, enrolled_at, last_seen_at, inventory, inventory_at, recovery, local_ips, remote_addr, hypervisor, max_runs, removed_at, enroll_label, facts`
+const agentCols = `id, uuid, hostname, repo_dir, os, arch, version, enrolled_at, last_seen_at, inventory, inventory_at, recovery, local_ips, remote_addr, hypervisor, max_runs, removed_at, enroll_label, facts, tools`
 
 func scanAgent(r pgx.Row, extra ...any) (Agent, error) {
 	var a Agent
-	dest := append([]any{&a.ID, &a.UUID, &a.Hostname, &a.RepoDir, &a.OS, &a.Arch, &a.Version, &a.EnrolledAt, &a.LastSeen, &a.Inventory, &a.InventoryAt, &a.Recovery, &a.LocalIPs, &a.RemoteAddr, &a.Hypervisor, &a.MaxRuns, &a.RemovedAt, &a.EnrollLabel, &a.Facts}, extra...)
+	dest := append([]any{&a.ID, &a.UUID, &a.Hostname, &a.RepoDir, &a.OS, &a.Arch, &a.Version, &a.EnrolledAt, &a.LastSeen, &a.Inventory, &a.InventoryAt, &a.Recovery, &a.LocalIPs, &a.RemoteAddr, &a.Hypervisor, &a.MaxRuns, &a.RemovedAt, &a.EnrollLabel, &a.Facts, &a.Tools}, extra...)
 	err := r.Scan(dest...)
 	return a, err
 }
@@ -478,6 +480,11 @@ func (s *Store) TouchAgent(ctx context.Context, id int64, req api.PollRequest, r
 	}
 	if len(req.Facts) > 0 && len(req.Facts) < 16<<10 && json.Valid(req.Facts) && req.Facts[0] == '{' {
 		if _, err := s.db.Exec(ctx, `UPDATE agents SET facts=$2 WHERE id=$1`, id, req.Facts); err != nil {
+			return err
+		}
+	}
+	if len(req.Tools) > 0 && len(req.Tools) < 512<<10 && json.Valid(req.Tools) && req.Tools[0] == '{' {
+		if _, err := s.db.Exec(ctx, `UPDATE agents SET tools=$2 WHERE id=$1`, id, req.Tools); err != nil {
 			return err
 		}
 	}

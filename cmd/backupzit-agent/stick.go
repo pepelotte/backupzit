@@ -89,3 +89,63 @@ func measureDownload(ctx context.Context) int64 {
 	}
 	return int64(float64(n) / d)
 }
+
+// The stick's tools (itdocs-tools) listen on this address only; the token
+// in stickToolsToken (root only) shows that a request comes from the agent.
+const (
+	stickToolsURL   = "http://127.0.0.1:8080/api/remote"
+	stickToolsToken = "/run/itdocs/remote-token"
+)
+
+func toolsRequest(req *http.Request) (*http.Response, error) {
+	tok, err := os.ReadFile(stickToolsToken)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Itdocs-Agent", strings.TrimSpace(string(tok)))
+	return toolsHTTP.Do(req)
+}
+
+var toolsHTTP = &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: nil}}
+
+// stickToolsState is the tools' state for the management tools.
+func stickToolsState() json.RawMessage {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, stickToolsURL+"/state", nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := toolsRequest(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	if err != nil || resp.StatusCode != http.StatusOK || !json.Valid(b) {
+		return nil
+	}
+	return b
+}
+
+// stickToolsMessage hands a request of the management tools to the tools.
+func stickToolsMessage(ctx context.Context, body json.RawMessage) json.RawMessage {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, stickToolsURL, strings.NewReader(string(body)))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := toolsRequest(req)
+	if err != nil {
+		b, _ := json.Marshal(map[string]string{"error": "Die Werkzeuge des Sticks antworten nicht"})
+		return b
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil || !json.Valid(b) {
+		return nil
+	}
+	return b
+}

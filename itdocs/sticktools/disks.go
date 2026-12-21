@@ -131,7 +131,7 @@ func inventory(ctx context.Context, fresh bool) ([]*Disk, error) {
 	stickDisk := findStickDisk(l.Blockdevices)
 	var disks []*Disk
 	for _, d := range l.Blockdevices {
-		if (d.Type != "disk" && !(testLoops && d.Type == "loop" && len(d.Children) > 0)) || d.Size == 0 || strings.HasPrefix(d.Name, "zram") {
+		if (d.Type != "disk" && !(testLoops && d.Type == "loop" && len(d.Children) > 0)) || d.Size == 0 || strings.HasPrefix(d.Name, "zram") || strings.HasPrefix(d.Name, "nbd") || strings.HasSuffix(d.Name, "rpmb") || (strings.HasPrefix(d.Name, "mmcblk") && strings.Contains(d.Name, "boot")) {
 			continue
 		}
 		disk := &Disk{Path: d.Path, Model: strings.TrimSpace(d.Model), Serial: strings.TrimSpace(d.Serial), Bus: busName(d),
@@ -171,10 +171,18 @@ func inventory(ctx context.Context, fresh bool) ([]*Disk, error) {
 		sort.Slice(disk.Partitions, func(i, j int) bool { return disk.Partitions[i].Offset < disk.Partitions[j].Offset })
 		disks = append(disks, disk)
 	}
-	sort.SliceStable(disks, func(i, j int) bool { return diskOrder(disks[i]) < diskOrder(disks[j]) })
-	for i, d := range disks {
-		d.Number = i
+	// Numbers as the BackupZit agent counts them (all disks in name order,
+	// the stick included), so the management tools and this screen mean
+	// the same disk by the same number.
+	names := make([]string, 0, len(disks))
+	for _, d := range disks {
+		names = append(names, filepath.Base(d.Path))
 	}
+	sort.Strings(names)
+	for _, d := range disks {
+		d.Number = sort.SearchStrings(names, filepath.Base(d.Path))
+	}
+	sort.SliceStable(disks, func(i, j int) bool { return diskOrder(disks[i]) < diskOrder(disks[j]) })
 	invCache, invAt = disks, time.Now()
 	return disks, nil
 }

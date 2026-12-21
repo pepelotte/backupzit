@@ -170,6 +170,8 @@ func cmdRecovery(ctx context.Context, args []string) error {
 		fmt.Println("Kennwort für die Wiederherstellung:", code)
 		stickStatus(c, code, "connected", "")
 		a.Facts = machineFacts
+		a.Tools = stickToolsState
+		a.HandleMessage = stickToolsMessage
 		go measureLoop(ctx)
 	}
 	a.Run(ctx)

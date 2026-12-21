@@ -213,6 +213,11 @@ type Agent struct {
 	// Facts, if set, describe the machine for management tools; sent with
 	// the inventory (the restore stick sets it).
 	Facts func() json.RawMessage
+	// Tools, if set, gives the state of the restore stick's tools (JSON
+	// object); HandleMessage answers a request of the management tools.
+	Tools         func() json.RawMessage
+	HandleMessage func(ctx context.Context, body json.RawMessage) json.RawMessage
+	tools         toolsState
 
 	mu sync.Mutex
 	// running counts the runs in progress (the console may hand out several
@@ -268,10 +273,17 @@ func (a *Agent) PollOnce(ctx context.Context) (time.Duration, error) {
 		req.Hypervisor = a.hypervisorInventory(ctx)
 	}
 	req.Time = time.Now().UnixMilli()
+	req.Tools = a.toolsForPoll()
+	req.Replies = a.takeReplies()
 	err := a.client.post(ctx, api.PathPoll, req, &resp, true)
 	a.recordPoll(err, resp.Status)
 	if err != nil {
+		a.putBackReplies(req.Replies)
 		return 30 * time.Second, err
+	}
+	a.toolsSent(req.Tools)
+	if len(resp.Messages) > 0 {
+		a.handleMessages(ctx, resp.Messages)
 	}
 	if sendInventory {
 		a.mu.Lock()
