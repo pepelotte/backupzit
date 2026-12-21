@@ -82,6 +82,8 @@ var actions = map[string]handler{
 	"stick.extend":         actStickExtend,
 	"stick.media":          actStickMedia,
 	"stick.progress":       actStickProgress,
+	"stick.assign":         actStickAssign,
+	"mesh.settings":        actMeshSettings,
 	"restore.check_source": actRestoreCheckSource,
 	"restore.estimate":     actRestoreEstimate,
 	"restore.start":        actRestoreStart,

@@ -1,0 +1,57 @@
+#!/usr/bin/python3
+# The full-screen browser of the IT DOCS restore stick: shows the stick's
+# user interface (itdocs-tools on 127.0.0.1:8080), nothing else.
+import os
+import subprocess
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
+
+URL = "http://127.0.0.1:8080/"
+
+# No screen saver, no blanking: the screen must stay readable during a restore.
+for args in (["xset", "s", "off"], ["xset", "-dpms"], ["xset", "s", "noblank"]):
+    subprocess.run(args, check=False)
+
+win = Gtk.Window(title="IT DOCS Restore-Stick")
+win.set_decorated(False)
+# There is no window manager: size the window to the whole screen ourselves.
+geo = Gdk.Display.get_default().get_monitor(0).get_geometry()
+win.set_default_size(geo.width, geo.height)
+win.move(0, 0)
+win.fullscreen()
+view = WebKit2.WebView()
+settings = view.get_settings()
+settings.set_enable_developer_extras(False)
+settings.set_enable_page_cache(False)
+settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
+view.connect("context-menu", lambda *a: True)  # no right-click menu
+
+
+def on_failed(_view, _event, _uri, _error):
+    # The tool service starts at the same time; try again until it answers.
+    GLib.timeout_add_seconds(1, lambda: view.load_uri(URL) and False)
+    return True
+
+
+def on_decide(_view, decision, kind):
+    # Stay on the stick's page: no links to other sites.
+    if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+        uri = decision.get_navigation_action().get_request().get_uri()
+        if not uri.startswith(URL):
+            decision.ignore()
+            return True
+    return False
+
+
+view.connect("load-failed", on_failed)
+view.connect("decide-policy", on_decide)
+win.add(view)
+win.connect("destroy", Gtk.main_quit)
+view.load_uri(URL)
+win.show_all()
+Gtk.main()

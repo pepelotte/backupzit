@@ -76,6 +76,26 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
 - VM, Tests und Notfall-Gateway antworten bis zum Notfall-Host mit „Notfall-Host noch nicht
   verbunden“.
 
+### Techniker-Sticks und Fernwartung (`werkzeuge-00-schnittstelle.md`)
+
+- **Techniker-Stick:** `stick.create` mit `kind = technician` (nur Management, Bestätigung
+  `backup.stick.technician` + Techniker + Name, nur Rolle `itdocs-staff`). Gilt 90 Tage für alle
+  Kunden, Anmeldecode `itdocs:00000000-0000-4000-8000-00000000ffff:stick:<id>` bis zum Ablauf.
+  `restore.json` trägt Techniker, Name und Ablauf, **signiert** mit dem Schlüssel
+  `<state_dir>/stick-sign.key` (entsteht beim ersten Mal). Der Stick prüft die Signatur mit dem
+  öffentlichen Schlüssel `packaging/restore-stick/stick-sign.pub` und schaltet nur dann die
+  Werkzeuge frei. Öffentlichen Schlüssel ausgeben:
+  `sudo -u backupzit-connector backupzit-connector -stick-key`.
+- `stick.extend` bei Techniker-Sticks: wieder 90 Tage (Bestätigung `backup.stick.extend`), danach
+  den Stick neu schreiben (die Gültigkeit steht signiert auf dem Stick).
+- Ein Techniker-Stick arbeitet für **einen** Kunden: den ersten, der ihn mit `stick.assign` wählt
+  oder darauf etwas startet, bis zum Neustart des Sticks.
+- **`mesh.settings`:** Die Management-Plattform schickt je Kunde (bzw. für die Techniker-Sticks)
+  einen Link auf den Linux-Installer des MeshCentral-Agenten und seine SHA-256. Der Connector lädt
+  ihn nach `<state_dir>/mesh/` und legt ihn als `mesh_agent_b64` in jedes neue `restore.json`.
+- Die Workspace-App bekommt Techniker-Sticks, ihre Geräte und `tool_jobs` nie zu sehen
+  (`forWorkspace`).
+
 ## Zweite Quelle: Workspace-App
 
 Den Backup-Schlüssel fordert die Workspace-App an, nicht die Management-Plattform. Der Connector

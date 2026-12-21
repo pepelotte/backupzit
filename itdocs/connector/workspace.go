@@ -74,8 +74,9 @@ func (c *connector) processWorkspace(ctx context.Context) error {
 	for _, cmd := range cmds {
 		var res any
 		var err error
+		cmd.fromWorkspace = true
 		if workspaceActions[cmd.Action] {
-			cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			cctx, cancel := context.WithTimeout(context.WithValue(ctx, wsCtxKey{}, true), 2*time.Minute)
 			res, err = c.run(cctx, cmd)
 			cancel()
 		} else {
@@ -91,4 +92,12 @@ func (c *connector) processWorkspace(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+type wsCtxKey struct{}
+
+// fromWorkspace tells whether the command being run came from the Workspace app.
+func fromWorkspace(ctx context.Context) bool {
+	v, _ := ctx.Value(wsCtxKey{}).(bool)
+	return v
 }

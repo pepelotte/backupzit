@@ -259,8 +259,9 @@ func (s *Server) registerAPIManage(mux *http.ServeMux) {
 		}
 		ttl := 7 * 24 * time.Hour
 		if req.TTLMinutes != 0 {
-			if req.TTLMinutes < 5 || req.TTLMinutes > 30*24*60 {
-				return nil, apiErr(http.StatusBadRequest, "ttl_minutes must be 5 to 43200 (30 days)")
+			// Up to 92 days: the itdocs technician sticks are valid for 90 days.
+			if req.TTLMinutes < 5 || req.TTLMinutes > 92*24*60 {
+				return nil, apiErr(http.StatusBadRequest, "ttl_minutes must be 5 to 132480 (92 days)")
 			}
 			ttl = time.Duration(req.TTLMinutes) * time.Minute
 		}

@@ -1,0 +1,13 @@
+[Unit]
+Description=IT DOCS restore stick: remote support (MeshCentral)
+After=backupzit-restore.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/itdocs-mesh
+TimeoutStartSec=4000
+
+[Install]
+WantedBy=multi-user.target

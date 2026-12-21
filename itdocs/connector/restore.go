@@ -46,6 +46,11 @@ type stickRec struct {
 	Write       *stickWrite `json:"write,omitempty"`
 	WriteAt     time.Time   `json:"write_at,omitempty"`
 	CodeExpires time.Time   `json:"code_expires,omitempty"` // of the newest enrollment code on a stick
+	// Technician sticks (technician.go): CustomerID is techScope.
+	Kind           string `json:"kind,omitempty"`
+	TechnicianID   string `json:"technician_id,omitempty"`
+	TechnicianName string `json:"technician_name,omitempty"`
+	Name           string `json:"name,omitempty"`
 }
 
 type logEntry struct {
@@ -130,6 +135,17 @@ func (s *restoreStore) stick(customer, id string) (*stickRec, error) {
 	return nil, fail("Diesen Restore-Stick gibt es nicht")
 }
 
+// stickFor finds a stick of the command's customer, or a technician stick
+// (management platform only).
+func (s *restoreStore) stickFor(cmd Command, id string) (*stickRec, error) {
+	for _, k := range s.st.Sticks {
+		if k.ID == id && (k.CustomerID == cmd.CustomerID || (k.Kind == "technician" && !cmd.fromWorkspace)) {
+			return k, nil
+		}
+	}
+	return nil, fail("Diesen Restore-Stick gibt es nicht")
+}
+
 func newUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -150,10 +166,18 @@ func validTTL(h int) bool { return h == 24 || h == 168 || h == 720 }
 
 func actStickCreate(ctx context.Context, c *connector, cmd Command) (any, error) {
 	p, err := params[struct {
-		TTLHours int `json:"ttl_hours"`
+		TTLHours int    `json:"ttl_hours"`
+		Kind     string `json:"kind"`
 	}](cmd)
 	if err != nil {
 		return nil, err
+	}
+	switch p.Kind {
+	case "technician":
+		return actTechStickCreate(ctx, c, cmd)
+	case "", "customer":
+	default:
+		return nil, fail("kind: customer oder technician")
 	}
 	if _, err := customerPrefix(cmd.CustomerID); err != nil {
 		return nil, err
@@ -187,7 +211,7 @@ func actStickRevoke(ctx context.Context, c *connector, cmd Command) (any, error)
 		return nil, err
 	}
 	c.rs.mu.Lock()
-	k, err := c.rs.stick(cmd.CustomerID, p.StickID)
+	k, err := c.rs.stickFor(cmd, p.StickID)
 	c.rs.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -212,11 +236,18 @@ func (c *connector) revokeStickCodes(ctx context.Context, k *stickRec) error {
 
 func actStickExtend(ctx context.Context, c *connector, cmd Command) (any, error) {
 	p, err := params[struct {
-		StickID  string `json:"stick_id"`
-		TTLHours int    `json:"ttl_hours"`
+		StickID      string `json:"stick_id"`
+		TTLHours     int    `json:"ttl_hours"`
+		ConfirmToken string `json:"confirm_token"`
 	}](cmd)
 	if err != nil {
 		return nil, err
+	}
+	c.rs.mu.Lock()
+	tk, _ := c.rs.stickFor(cmd, p.StickID)
+	c.rs.mu.Unlock()
+	if tk != nil && tk.Kind == "technician" {
+		return actTechStickExtend(ctx, c, cmd, tk, p.ConfirmToken)
 	}
 	if !validTTL(p.TTLHours) {
 		return nil, fail("Gültigkeit 24, 168 oder 720 Stunden")
@@ -254,7 +285,7 @@ func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) 
 		return nil, fail("Das Abbild für Restore-Sticks ist am Backup-Server noch nicht eingerichtet")
 	}
 	c.rs.mu.Lock()
-	k, err := c.rs.stick(cmd.CustomerID, p.StickID)
+	k, err := c.rs.stickFor(cmd, p.StickID)
 	var number int
 	var expires time.Time
 	if k != nil {
@@ -267,14 +298,19 @@ func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) 
 	if k.Revoked || time.Now().After(expires) {
 		return nil, fail("Der Stick ist abgelaufen oder gesperrt. Bitte einen neuen Stick erstellen")
 	}
-	// The code is valid for 30 days (the longest BackupZit allows), so the
-	// stick can be extended; the connector revokes it when the stick expires.
+	// Customer sticks: the code is valid for 30 days, so the stick can be
+	// extended; the connector revokes it when the stick expires. Technician
+	// sticks: until the stick expires (90 days).
+	ttl := 720 * 60
+	if k.Kind == "technician" {
+		ttl = min(int(time.Until(expires).Minutes())+24*60, 92*24*60)
+	}
 	var code struct {
 		Code    string `json:"code"`
 		Expires string `json:"expires"`
 	}
 	if err := c.bz.call(ctx, http.MethodPost, "/agents/enroll-code", map[string]any{
-		"ttl_minutes": 720 * 60, "single_use": false, "label": stickEnrollLabel(cmd.CustomerID, k.ID),
+		"ttl_minutes": ttl, "single_use": false, "label": stickEnrollLabel(k.CustomerID, k.ID),
 	}, &code); err != nil {
 		return nil, err
 	}
@@ -285,7 +321,18 @@ func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) 
 	var conf map[string]any
 	_ = json.Unmarshal(rec, &conf)
 	conf["kind"] = "itdocs-restore-stick"
-	conf["stick_id"], conf["customer_id"], conf["number"], conf["label"] = k.ID, cmd.CustomerID, number, stickLabel(number)
+	conf["stick_id"], conf["customer_id"], conf["number"], conf["label"] = k.ID, k.CustomerID, number, stickLabel(number)
+	conf["stick_kind"] = "customer"
+	if k.Kind == "technician" {
+		if err := c.techStickConfig(conf, k); err != nil {
+			return nil, err
+		}
+	}
+	// Remote support: the MeshCentral agent of the customer's (or the
+	// technicians') device group, if the management platform sent it.
+	if m := c.meshAgentB64(k.CustomerID); m != "" {
+		conf["mesh_agent_b64"] = m
+	}
 	b, _ := json.Marshal(conf)
 	ce, _ := time.Parse(time.RFC3339, code.Expires)
 	c.rs.mu.Lock()
@@ -295,7 +342,7 @@ func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) 
 	}
 	_ = c.rs.save()
 	c.rs.mu.Unlock()
-	c.log.Info("restore stick media handed out", "customer", cmd.CustomerID, "stick", k.ID, "code_expires", code.Expires)
+	c.log.Info("restore stick media handed out", "customer", k.CustomerID, "stick", k.ID, "kind", conf["stick_kind"], "code_expires", code.Expires)
 	return map[string]any{"image_url": img.ImageURL, "sha256": strings.ToLower(img.SHA256), "size_bytes": img.SizeBytes,
 		"url_expires_at": nil, "label": stickLabel(number), "config_file": "restore.json",
 		"config_b64": base64.StdEncoding.EncodeToString(b)}, nil
@@ -317,7 +364,7 @@ func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, erro
 	s := c.rs
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k, err := s.stick(cmd.CustomerID, p.StickID)
+	k, err := s.stickFor(cmd, p.StickID)
 	if err != nil {
 		return nil, err
 	}
@@ -601,7 +648,19 @@ func (c *connector) restoreAgent(ctx context.Context, customer string, id int64)
 		return nil, fail("Das Zielgerät ist nicht mehr verbunden")
 	}
 	cust, rest, ok := parseLabel(fmt.Sprint(a["enroll_label"]))
-	if !ok || cust != customer || !strings.HasPrefix(rest, "stick:") || !truthy(a["recovery"]) {
+	if !ok || !strings.HasPrefix(rest, "stick:") || !truthy(a["recovery"]) {
+		return nil, fail("Das Zielgerät gehört nicht zu diesem Kunden")
+	}
+	if cust == techScope { // a technician stick works for the customer that uses it first
+		if fromWorkspace(ctx) {
+			return nil, fail("Das Zielgerät gehört nicht zu diesem Kunden")
+		}
+		if err := c.bindTech(id, customer); err != nil {
+			return nil, err
+		}
+		return a, nil
+	}
+	if cust != customer {
 		return nil, fail("Das Zielgerät gehört nicht zu diesem Kunden")
 	}
 	return a, nil
@@ -727,6 +786,7 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 	}
 	now := time.Now()
 	online := map[string]int{} // stick id -> devices online
+	onlineAgents := map[int64]bool{}
 	ras := []map[string]any{}
 	busy := map[int64]string{}
 	c.rs.mu.Lock()
@@ -746,12 +806,14 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 			continue // switched off; only devices that are on are shown
 		}
 		online[stickID]++
+		onlineAgents[toInt(a["id"])] = true
 		var full map[string]any
 		if err := c.bz.call(ctx, http.MethodGet, fmt.Sprintf("/agents/%d", toInt(a["id"])), nil, &full); err != nil {
 			full = a
 		}
 		ras = append(ras, c.restoreAgentState(cust, stickID, full, busy[toInt(a["id"])]))
 	}
+	c.forgetTechBindings(onlineAgents)
 	active := false
 	c.rs.mu.Lock()
 	defer c.rs.mu.Unlock()
@@ -786,7 +848,11 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 		}
 		m := map[string]any{"stick_id": k.ID, "customer_id": k.CustomerID, "number": k.Number, "label": stickLabel(k.Number),
 			"created_at": k.CreatedAt.Format(time.RFC3339), "created_by": k.CreatedBy, "expires_at": k.ExpiresAt.Format(time.RFC3339),
-			"state": state, "write": nil, "agents_online": online[k.ID]}
+			"state": state, "write": nil, "agents_online": online[k.ID], "kind": "customer"}
+		if k.Kind == "technician" {
+			m["kind"], m["customer_id"], m["name"] = "technician", nil, k.Name
+			m["technician"] = map[string]any{"id": k.TechnicianID, "name": k.TechnicianName}
+		}
 		if k.Write != nil {
 			w := map[string]any{"device_id": k.Write.DeviceID, "usb_model": k.Write.USBModel, "percent": k.Write.Percent,
 				"eta_seconds": k.Write.ETASeconds, "error": nil}
@@ -836,10 +902,28 @@ func (c *connector) restoreAgentState(customer, stickID string, a map[string]any
 	if facts == nil {
 		facts = map[string]any{}
 	}
+	code := pairingCode(str(a["uuid"]))
 	m := map[string]any{"agent_id": toInt(a["id"]), "customer_id": customer, "stick_id": stickID, "stick_number": number,
 		"online": truthy(a["online"]), "since": a["enrolled"], "model": agentModel(a), "vendor": facts["vendor"],
-		"pairing_code": pairingCode(str(a["uuid"])), "network": facts["network"], "ram_bytes": facts["ram_bytes"],
-		"firmware": facts["firmware"], "secure_boot": facts["secure_boot"], "busy_restore_id": nil}
+		"pairing_code": code, "network": facts["network"], "ram_bytes": facts["ram_bytes"],
+		"firmware": facts["firmware"], "secure_boot": facts["secure_boot"], "busy_restore_id": nil,
+		"stick_kind": "customer", "technician": nil, "stick_name": stickLabel(number), "suggested_customer_ids": []string{},
+		"mesh_hostname": meshHostname(code), "busy_tool_job_id": nil,
+		"maintenance": map[string]any{"active": false, "by": nil, "since": nil, "ended_by_customer_at": nil}, "images": []any{}}
+	if customer == techScope {
+		m["stick_kind"], m["customer_id"] = "technician", nil
+		if b := c.techBinding(toInt(a["id"])); b != "" {
+			m["customer_id"] = b
+		}
+		c.rs.mu.Lock()
+		for _, k := range c.rs.st.Sticks {
+			if k.ID == stickID {
+				m["technician"] = map[string]any{"id": k.TechnicianID, "name": k.TechnicianName}
+				m["stick_name"] = k.Name
+			}
+		}
+		c.rs.mu.Unlock()
+	}
 	if m["network"] == nil {
 		ip := ""
 		if l := strs(a["local_ips"]); len(l) > 0 {
@@ -1199,8 +1283,40 @@ func (c *connector) sendBoth(ctx context.Context, st map[string]any) {
 		c.log.Error("reporting state to the platform failed", "kind", st["kind"], "err", err)
 	}
 	if c.ws != nil {
-		if err := c.ws.call(ctx, "/status", st, nil); err != nil {
+		if err := c.ws.call(ctx, "/status", forWorkspace(st), nil); err != nil {
 			c.log.Error("reporting state to the workspace app failed", "kind", st["kind"], "err", err)
 		}
 	}
+}
+
+// forWorkspace leaves out what customers do not see: technician sticks,
+// devices started from them, and the tool jobs of IT DOCS.
+func forWorkspace(st map[string]any) map[string]any {
+	if st["kind"] != "restore" {
+		return st
+	}
+	out := make(map[string]any, len(st))
+	for k, v := range st {
+		out[k] = v
+	}
+	if l, ok := st["sticks"].([]map[string]any); ok {
+		keep := []map[string]any{}
+		for _, s := range l {
+			if s["kind"] != "technician" {
+				keep = append(keep, s)
+			}
+		}
+		out["sticks"] = keep
+	}
+	if l, ok := st["restore_agents"].([]map[string]any); ok {
+		keep := []map[string]any{}
+		for _, a := range l {
+			if a["stick_kind"] != "technician" {
+				keep = append(keep, a)
+			}
+		}
+		out["restore_agents"] = keep
+	}
+	delete(out, "tool_jobs")
+	return out
 }

@@ -1,0 +1,21 @@
+[Unit]
+Description=IT DOCS restore stick: graphical screen
+After=itdocs-tools.service systemd-user-sessions.service plymouth-quit-wait.service
+Wants=itdocs-tools.service
+Conflicts=getty@tty1.service
+# X does not start on this hardware: the text screen takes over.
+OnFailure=itdocs-stick-screen.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/local/bin/itdocs-gui
+Restart=on-failure
+RestartSec=3
+StandardInput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,19 +1,22 @@
 #!/bin/bash
 # Builds the itdocs restore stick: a small Ubuntu 24.04 live system (HWE
 # kernel, UEFI with Secure Boot through Ubuntu's signed shim and GRUB) that
-# starts the BackupZit agent in recovery mode. The management agent writes
-# the image to a USB stick and puts restore.json on its RCONFIG partition.
+# starts the BackupZit agent in recovery mode, the stick's screen and tools
+# (itdocs-tools, shown by a full-screen browser) and remote support
+# (MeshCentral). The management agent writes the image to a USB stick and
+# puts restore.json on its RCONFIG partition.
 #
-#   sudo ./build-image.sh <version> <backupzit-agent (linux/amd64)> <output.img>
+#   sudo ./build-image.sh <version> <backupzit-agent> <itdocs-tools> <output.img>   (linux/amd64)
 #
 # Runs on Ubuntu 24.04 with: debootstrap squashfs-tools dosfstools mtools fdisk
 # Partitions of the image (GPT):
 #   1 RESTORE  FAT32  EFI system partition: shim, GRUB, kernel, initrd, squashfs
 #   2 RCONFIG  FAT32  16 MiB, restore.json (written by the management agent)
 set -euo pipefail
-VERSION=${1:?usage: build-image.sh <version> <agent binary> <output.img>}
+VERSION=${1:?usage: build-image.sh <version> <agent binary> <tools binary> <output.img>}
 AGENT=$(realpath "${2:?agent binary}")
-OUT=$(realpath -m "${3:?output image}")
+TOOLS=$(realpath "${3:?itdocs-tools binary}")
+OUT=$(realpath -m "${4:?output image}")
 SRC=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-/var/tmp/itdocs-stick}
 SUITE=noble
@@ -36,7 +39,11 @@ apt-get -o DPkg::Lock::Timeout=900 install -y --no-install-recommends \
     linux-generic-hwe-24.04 casper initramfs-tools systemd-sysv udev kmod \
     linux-firmware wireless-regdb iw wpasupplicant network-manager \
     ntfs-3g libhivex-bin libwin-hivex-perl fdisk gdisk util-linux dosfstools parted \
-    ca-certificates iproute2 iputils-ping pciutils usbutils jq kbd console-setup locales less
+    ca-certificates iproute2 iputils-ping pciutils usbutils jq kbd console-setup locales less curl \
+    xserver-xorg-core xserver-xorg-video-all xserver-xorg-input-libinput xinit x11-xserver-utils \
+    python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 fonts-dejavu-core \
+    libxtst6 libxext6 libxfixes3 libxrandr2 libxdamage1 \
+    smartmontools nvme-cli hdparm dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone
 locale-gen de_DE.UTF-8
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 printf 'XKBLAYOUT="de"\nXKBMODEL="pc105"\n' > /etc/default/keyboard
@@ -51,10 +58,17 @@ rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 CHROOT
 
 install -m 0755 "$AGENT" "$ROOT/usr/local/bin/backupzit-agent"
-install -m 0755 "$SRC/itdocs-stick-screen" "$ROOT/usr/local/bin/itdocs-stick-screen"
-install -m 0755 "$SRC/itdocs-rconfig" "$ROOT/usr/local/bin/itdocs-rconfig"
+install -m 0755 "$TOOLS" "$ROOT/usr/local/bin/itdocs-tools"
+for f in itdocs-stick-screen itdocs-rconfig itdocs-kiosk itdocs-gui itdocs-mesh; do
+    install -m 0755 "$SRC/$f" "$ROOT/usr/local/bin/$f"
+done
 install -m 0644 "$SRC"/systemd/*.service "$ROOT/etc/systemd/system/"
-chroot "$ROOT" systemctl enable itdocs-rconfig.service backupzit-restore.service itdocs-stick-screen.service
+# The public key of the backup server's signature for technician sticks
+# (not secret). Without it every stick is a customer stick.
+mkdir -p "$ROOT/etc/itdocs"
+if [ -s "$SRC/stick-sign.pub" ]; then install -m 0644 "$SRC/stick-sign.pub" "$ROOT/etc/itdocs/stick-sign.pub"; fi
+# The text screen (itdocs-stick-screen) only runs if the graphical one fails.
+chroot "$ROOT" systemctl enable itdocs-rconfig.service backupzit-restore.service itdocs-tools.service itdocs-gui.service itdocs-mesh.service
 chroot "$ROOT" systemctl mask getty@tty1.service
 echo "$VERSION" > "$ROOT/etc/itdocs-restore-stick"
 

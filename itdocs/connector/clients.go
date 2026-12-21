@@ -199,6 +199,9 @@ type Command struct {
 	Params     json.RawMessage `json:"params"`
 	// RequestedBy is the e-mail address of the user, as the app reports it.
 	RequestedBy string `json:"requested_by,omitempty"`
+	// fromWorkspace: the command came from the Workspace app (customers),
+	// not from the management platform.
+	fromWorkspace bool
 }
 
 func (p *platform) claim(ctx context.Context, limit int) ([]Command, error) {

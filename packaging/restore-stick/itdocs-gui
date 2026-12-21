@@ -1,0 +1,13 @@
+#!/bin/bash
+# Starts the graphical screen of the restore stick (X on tty1 with the kiosk
+# browser). If X cannot start on this hardware, systemd falls back to the
+# text screen (itdocs-stick-screen) after a few tries.
+set -euo pipefail
+export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1  # only the local page of the stick is shown
+export WEBKIT_DISABLE_COMPOSITING_MODE=1 LANG=de_DE.UTF-8 HOME=/root
+# Wait for the tool service, so the first picture is not an error page.
+for _ in $(seq 1 30); do
+    curl -fsS -o /dev/null http://127.0.0.1:8080/api/state && break
+    sleep 1
+done
+exec xinit /usr/local/bin/itdocs-kiosk -- :0 vt1 -nolisten tcp -s 0 -dpms -keeptty

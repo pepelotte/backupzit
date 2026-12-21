@@ -1,0 +1,42 @@
+#!/bin/bash
+# Remote support for the restore stick: installs the MeshCentral agent of the
+# customer's (or the technicians') device group, which the backup server put
+# into restore.json. The device appears in MeshCentral as
+# itdocs-stick-<Kennwort>, so the management app finds it.
+set -uo pipefail
+CFG=/run/itdocs/rconfig/restore.json
+STATUS=/run/itdocs/status.json
+DIR=/run/itdocs/mesh
+[ -f "$CFG" ] || { echo "no restore.json"; exit 0; }
+if [ "$(jq -r '.mesh_agent_b64 // "" | length' "$CFG")" -lt 1000 ]; then
+    echo "no MeshCentral agent in restore.json: remote support is off on this stick"
+    exit 0
+fi
+[ -e /run/itdocs/maintenance-ended ] && { echo "customer ended maintenance"; exit 0; }
+# The name needs the Kennwort, which exists once the BackupZit agent is connected.
+code=""
+for _ in $(seq 1 1800); do
+    code=$(jq -r '.pairing_code // ""' "$STATUS" 2>/dev/null || true)
+    [ -n "$code" ] && break
+    sleep 2
+done
+[ -n "$code" ] || { echo "no Kennwort after one hour"; exit 1; }
+name="itdocs-stick-$(echo "$code" | tr -d '-' | tr '[:upper:]' '[:lower:]')"
+hostname "$name"
+echo "$name" > /etc/hostname
+if grep -q '^127\.0\.1\.1' /etc/hosts; then
+    sed -i "s/^127\.0\.1\.1.*/127.0.1.1 $name/" /etc/hosts
+else
+    echo "127.0.1.1 $name" >> /etc/hosts
+fi
+mkdir -p "$DIR" && chmod 700 "$DIR" && cd "$DIR" || exit 1
+jq -r '.mesh_agent_b64' "$CFG" | base64 -d > meshagent
+chmod 700 meshagent
+# The file is MeshCentral's Linux agent with its install script and the
+# group's settings inside (mesh-connector: meshinstall=6).
+if [ -x /usr/local/mesh_services/meshagent/meshagent ]; then
+    systemctl restart meshagent.service
+else
+    ./meshagent -install --installPath=/usr/local/mesh_services/meshagent
+fi
+echo "MeshCentral agent started as $name"

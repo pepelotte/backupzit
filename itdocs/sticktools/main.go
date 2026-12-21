@@ -1,0 +1,370 @@
+// itdocs-tools: the screen and the tools of the IT DOCS restore stick.
+//
+// It serves the stick's user interface (shown full screen by the kiosk
+// browser, and through MeshCentral to a technician) and the tool engine
+// behind it on 127.0.0.1 only. A customer stick shows only the restore;
+// a technician stick, signed by the backup server, unlocks the tools.
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed web
+var webFS embed.FS
+
+type server struct {
+	st   *stickState
+	jobs *jobManager
+}
+
+func main() {
+	addr := flag.String("listen", "127.0.0.1:8080", "address of the user interface (local only)")
+	flag.Parse()
+	if flag.Arg(0) == "kind" { // for the stick's scripts
+		s := &stickState{}
+		s.reload()
+		fmt.Println(s.view()["kind"])
+		return
+	}
+	s := &server{st: &stickState{}, jobs: &jobManager{jobs: map[string]*Job{}}}
+	s.st.reload()
+	go func() {
+		for range time.Tick(10 * time.Second) {
+			s.st.reload()
+		}
+	}()
+	go func() { // the disks are read once at start, so the first screen is quick
+		if disks, err := inventory(context.Background(), true); err == nil {
+			for _, d := range disks {
+				if !d.Stick {
+					_, _ = readHealth(context.Background(), d.Path)
+				}
+			}
+		}
+	}()
+	sub, _ := fs.Sub(webFS, "web")
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServer(http.FS(sub)))
+	mux.HandleFunc("/api/", s.api)
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	log.Printf("itdocs-tools listening on %s", *addr)
+	log.Fatal(srv.ListenAndServe())
+}
+
+type apiErr struct {
+	status int
+	msg    string
+}
+
+func (e apiErr) Error() string { return e.msg }
+
+func bad(msg string) error { return apiErr{http.StatusBadRequest, msg} }
+
+func (s *server) api(w http.ResponseWriter, r *http.Request) {
+	// Only the local kiosk may call: refuse requests made for other hosts
+	// (DNS rebinding) and from other origins.
+	if h := r.Host; !strings.HasPrefix(h, "127.0.0.1:") && !strings.HasPrefix(h, "localhost:") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && !strings.HasPrefix(o, "http://127.0.0.1:") && !strings.HasPrefix(o, "http://localhost:") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	res, err := s.route(r)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		code := http.StatusInternalServerError
+		var ae apiErr
+		if errors.As(err, &ae) {
+			code = ae.status
+		}
+		if errors.Is(err, errHibernated) {
+			code = http.StatusConflict
+			err = errors.New("Windows wurde nur in den Ruhezustand bzw. per Schnellstart beendet. Schreiben geht erst, wenn dieser Zustand verworfen wird")
+			w.WriteHeader(code)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "hibernated": true})
+			return
+		}
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func body[T any](r *http.Request) (T, error) {
+	var v T
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxEdit+1<<20))
+	if err := dec.Decode(&v); err != nil {
+		return v, bad("ungültige Anfrage")
+	}
+	return v, nil
+}
+
+// techOnly refuses the tools on a customer stick.
+func (s *server) techOnly() error {
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	if !s.st.tech {
+		return apiErr{http.StatusForbidden, "Nur mit einem Techniker-Stick"}
+	}
+	return nil
+}
+
+func (s *server) route(r *http.Request) (any, error) {
+	ctx := r.Context()
+	p := strings.TrimPrefix(r.URL.Path, "/api/")
+	q := r.URL.Query()
+	get, post := r.Method == http.MethodGet, r.Method == http.MethodPost
+	if !get && !post {
+		return nil, apiErr{http.StatusMethodNotAllowed, "method"}
+	}
+	switch {
+	case p == "state" && get:
+		v := s.st.view()
+		if j := s.jobs.running(); j != nil {
+			v["running_job"] = j.view()
+		}
+		return v, nil
+
+	case p == "power" && post:
+		b, err := body[struct{ Action string }](r)
+		if err != nil {
+			return nil, err
+		}
+		if j := s.jobs.running(); j != nil && !j.safeCancel {
+			return nil, bad("Erst den laufenden Vorgang abwarten: " + j.Title)
+		}
+		switch b.Action {
+		case "reboot":
+			go func() { time.Sleep(time.Second); _ = exec.Command("systemctl", "reboot").Run() }()
+		case "poweroff":
+			go func() { time.Sleep(time.Second); _ = exec.Command("systemctl", "poweroff").Run() }()
+		default:
+			return nil, bad("unbekannt")
+		}
+		return map[string]any{}, nil
+
+	case p == "maintenance/end" && post:
+		_ = os.WriteFile(maintEndedPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
+		_ = exec.Command("systemctl", "stop", "itdocs-mesh.service", "meshagent.service").Run()
+		s.st.reload()
+		return map[string]any{}, nil
+
+	// --- network ---
+	case p == "net/wifi" && get:
+		l, err := wifiList(ctx)
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return l, nil
+	case p == "net/wifi" && post:
+		b, err := body[struct{ SSID, Password string }](r)
+		if err != nil {
+			return nil, err
+		}
+		if err := wifiConnect(ctx, b.SSID, b.Password); err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{}, nil
+	case p == "net/static" && post:
+		b, err := body[struct{ Interface, Address, Gateway, DNS string }](r)
+		if err != nil {
+			return nil, err
+		}
+		if err := staticIP(ctx, b.Interface, b.Address, b.Gateway, b.DNS); err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{}, nil
+	case p == "net/firmware" && post:
+		ok, err := loadFirmware(ctx)
+		return map[string]any{"found": ok}, err
+	}
+
+	// Everything below is a tool: technician sticks only.
+	if err := s.techOnly(); err != nil {
+		return nil, err
+	}
+	switch {
+	case p == "disks" && get:
+		return inventory(ctx, q.Get("fresh") == "1")
+
+	case strings.HasPrefix(p, "disks/") && strings.HasSuffix(p, "/health") && post:
+		d, err := s.disk(ctx, strings.TrimSuffix(strings.TrimPrefix(p, "disks/"), "/health"))
+		if err != nil {
+			return nil, err
+		}
+		return readHealth(ctx, d.Path)
+
+	case p == "jobs" && get:
+		return s.jobs.list(), nil
+	case strings.HasPrefix(p, "jobs/") && strings.HasSuffix(p, "/cancel") && post:
+		j := s.jobs.get(strings.TrimSuffix(strings.TrimPrefix(p, "jobs/"), "/cancel"))
+		if j == nil {
+			return nil, apiErr{http.StatusNotFound, "Vorgang nicht gefunden"}
+		}
+		j.requestCancel()
+		return j.view(), nil
+	case strings.HasPrefix(p, "jobs/") && get:
+		j := s.jobs.get(strings.TrimPrefix(p, "jobs/"))
+		if j == nil {
+			return nil, apiErr{http.StatusNotFound, "Vorgang nicht gefunden"}
+		}
+		return j.view(), nil
+	case p == "jobs" && post:
+		return s.startJob(r)
+
+	// --- explorer ---
+	case p == "fs/volumes" && get:
+		return volumes(ctx)
+	case p == "fs/list" && get:
+		l, err := listDir(q.Get("vol"), q.Get("path"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return l, nil
+	case p == "fs/read" && get:
+		t, enc, err := readText(q.Get("vol"), q.Get("path"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"text": t, "encoding": enc}, nil
+	case p == "fs/write" && post:
+		b, err := body[struct {
+			Vol, Path, Text, Encoding string
+			DropHiber                 bool `json:"drop_hiber"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, wrapBad(writeText(ctx, b.Vol, b.Path, b.Text, b.Encoding, b.DropHiber))
+	case p == "fs/change" && post:
+		b, err := body[struct {
+			Op, Vol, Path, Arg string
+			DropHiber          bool `json:"drop_hiber"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, wrapBad(fsChange(ctx, b.Op, b.Vol, b.Path, b.Arg, b.DropHiber))
+	case p == "fs/unlock" && post:
+		b, err := body[struct{ Vol, Key string }](r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, wrapBad(unlockBitLocker(ctx, b.Vol, b.Key))
+
+	// --- registry ---
+	case p == "reg/hives" && get:
+		h, err := hives(q.Get("vol"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return h, nil
+	case p == "reg/key" && get:
+		keys, vals, err := readKey(ctx, q.Get("vol"), q.Get("hive"), q.Get("path"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"keys": keys, "values": vals}, nil
+	case p == "reg/set" && post:
+		b, err := body[struct {
+			Vol, Hive, Path, Name, Type, Value string
+			DropHiber                          bool `json:"drop_hiber"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{}, wrapBad(setValue(ctx, b.Vol, b.Hive, b.Path, b.Name, b.Type, b.Value, b.DropHiber))
+	}
+	return nil, apiErr{http.StatusNotFound, "unbekannt"}
+}
+
+func wrapBad(err error) error {
+	if err == nil || errors.Is(err, errHibernated) {
+		return err
+	}
+	var ae apiErr
+	if errors.As(err, &ae) {
+		return err
+	}
+	return bad(err.Error())
+}
+
+func (s *server) disk(ctx context.Context, num string) (*Disk, error) {
+	n, err := strconv.Atoi(num)
+	if err != nil {
+		return nil, bad("ungültige Platte")
+	}
+	disks, err := inventory(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	d := findDisk(disks, n)
+	if d == nil {
+		return nil, bad("Platte nicht gefunden")
+	}
+	return d, nil
+}
+
+type jobRequest struct {
+	Tool      string   `json:"tool"`
+	Disk      *int     `json:"disk"`
+	Vol       string   `json:"vol"`
+	Paths     []string `json:"paths"`
+	TargetVol string   `json:"target_vol"`
+	Target    string   `json:"target_path"`
+	DropHiber bool     `json:"drop_hiber"`
+}
+
+func (s *server) startJob(r *http.Request) (any, error) {
+	b, err := body[jobRequest](r)
+	if err != nil {
+		return nil, err
+	}
+	if j := s.jobs.running(); j != nil {
+		return nil, bad("Es läuft schon ein Vorgang: " + j.Title)
+	}
+	ctx := r.Context()
+	switch b.Tool {
+	case "surface_scan":
+		if b.Disk == nil {
+			return nil, bad("Platte fehlt")
+		}
+		d, err := s.disk(ctx, strconv.Itoa(*b.Disk))
+		if err != nil {
+			return nil, err
+		}
+		dev, size := d.Path, d.Size
+		j := s.jobs.start("surface_scan", "Oberflächentest "+d.Model, "stick", true, func(ctx context.Context, j *Job) (any, error) {
+			return surfaceScan(ctx, j, dev, size)
+		})
+		return j.view(), nil
+	case "copy":
+		vol, paths, tvol, target, drop := b.Vol, b.Paths, b.TargetVol, b.Target, b.DropHiber
+		if len(paths) == 0 || tvol == "" {
+			return nil, bad("Was und wohin fehlt")
+		}
+		j := s.jobs.start("copy", "Dateien werden kopiert", "stick", true, func(ctx context.Context, j *Job) (any, error) {
+			return copyTo(ctx, j, vol, paths, tvol, target, drop)
+		})
+		return j.view(), nil
+	}
+	return nil, bad("Dieses Werkzeug kommt mit einer der nächsten Versionen")
+}

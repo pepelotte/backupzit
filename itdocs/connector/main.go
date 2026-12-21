@@ -43,6 +43,9 @@ type connector struct {
 
 	mu       sync.Mutex
 	runsSent map[int64]string // run id -> status|finished, to report changes once
+
+	techMu   sync.Mutex
+	techBind map[int64]string // agent of a technician stick -> customer it works for
 }
 
 func newConnector(cfg *Config, log *slog.Logger) *connector {
@@ -65,9 +68,21 @@ func main() {
 	cfgPath := flag.String("config", "/etc/backupzit-connector/config.json", "configuration file")
 	check := flag.Bool("check", false, "test the connections to the console, the platform and Backblaze, then exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	showStickKey := flag.Bool("stick-key", false, "print the public key for technician sticks (packaging/restore-stick/stick-sign.pub), then exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("backupzit-connector", version)
+		return
+	}
+	if *showStickKey {
+		dir := os.Getenv("STATE_DIRECTORY")
+		if dir == "" {
+			dir = "/var/lib/backupzit-connector" // StateDirectory of the service
+		}
+		if err := printStickKey(dir); err != nil {
+			fmt.Fprintln(os.Stderr, "backupzit-connector:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))

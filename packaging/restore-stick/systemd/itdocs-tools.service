@@ -1,0 +1,12 @@
+[Unit]
+Description=IT DOCS restore stick: user interface and tools
+After=itdocs-rconfig.service
+Wants=itdocs-rconfig.service
+
+[Service]
+ExecStart=/usr/local/bin/itdocs-tools
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

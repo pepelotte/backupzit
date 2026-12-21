@@ -1,7 +1,7 @@
 [Unit]
 Description=IT DOCS restore stick: screen
 After=systemd-user-sessions.service plymouth-quit-wait.service
-Conflicts=getty@tty1.service
+Conflicts=getty@tty1.service itdocs-gui.service
 
 [Service]
 ExecStart=/usr/local/bin/itdocs-stick-screen
