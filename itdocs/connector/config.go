@@ -62,6 +62,9 @@ type Config struct {
 		ImageURL  string `json:"image_url"`
 		SHA256    string `json:"sha256"`
 		SizeBytes int64  `json:"size_bytes"`
+		// CreatorURL: the Windows stick creator (stick.claim_code); by
+		// default next to the image in the same release.
+		CreatorURL string `json:"creator_url"`
 	} `json:"restore_stick"`
 }
 

@@ -281,6 +281,11 @@ func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	return c.stickMedia(ctx, cmd, p.StickID)
+}
+
+func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string) (map[string]any, error) {
+	p := struct{ StickID string }{stickID}
 	img := c.cfg.RestoreStick
 	if img.ImageURL == "" || len(img.SHA256) != 64 || img.SizeBytes <= 0 {
 		return nil, fail("Das Abbild für Restore-Sticks ist am Backup-Server noch nicht eingerichtet")

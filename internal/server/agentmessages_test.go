@@ -60,7 +60,7 @@ func TestAgentMessages(t *testing.T) {
 		ID int64 `json:"id"`
 	}
 	json.Unmarshal([]byte(out), &m)
-	if code != 200 || m.ID == 0 {
+	if code != 202 || m.ID == 0 {
 		t.Fatalf("message: %d %s", code, out)
 	}
 	state := func() string {
@@ -95,5 +95,45 @@ func TestAgentMessages(t *testing.T) {
 	case <-got:
 		t.Fatal("request handed out twice")
 	default:
+	}
+}
+
+// TestStickClaims: the stick creator fetches a medium once with its code.
+func TestStickClaims(t *testing.T) {
+	e := setup(t)
+	admin := newClient(t, e)
+	admin.login("admin", "admin-pass-123")
+	op := apiToken(t, admin, "operator")
+	id := strings.Repeat("ab", 32)
+	exp := time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339)
+	if code, out := apiPost(t, e, op, "/api/v1/stick-claims", `{"id":"`+id+`","blob":"c2VjcmV0","expires_at":"`+exp+`"}`); code != 202 {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	if code, _ := apiPost(t, e, op, "/api/v1/stick-claims", `{"id":"x","blob":"c2VjcmV0","expires_at":"`+exp+`"}`); code != 400 {
+		t.Errorf("bad id accepted: %d", code)
+	}
+	take := func(id string) (int, string) {
+		resp, err := e.ts.Client().Post(e.ts.URL+"/api/agent/stick-claim", "application/json", strings.NewReader(`{"id":"`+id+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, out := take(id); code != 200 || !strings.Contains(out, `"blob":"c2VjcmV0"`) {
+		t.Fatalf("take: %d %s", code, out)
+	}
+	if code, _ := take(id); code != 404 {
+		t.Errorf("taken twice: %d", code)
+	}
+	limited := false
+	for i := 0; i < 12; i++ {
+		if code, _ := take(strings.Repeat("cd", 32)); code == 429 {
+			limited = true
+		}
+	}
+	if !limited {
+		t.Error("no rate limit")
 	}
 }
