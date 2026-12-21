@@ -141,7 +141,7 @@ func TestAPIManage(t *testing.T) {
 	if _, err := agent.Enroll(ctx, e.ts.URL, tok, e.fp, "test"); err != nil {
 		t.Errorf("second agent with the reusable code: %v", err)
 	}
-	for _, bad := range []string{`{"ttl_minutes":1}`, `{"ttl_minutes":50000}`, `{"label":"a\nb"}`, `{"label":"` + strings.Repeat("x", 201) + `"}`, `{"single":true}`} {
+	for _, bad := range []string{`{"ttl_minutes":1}`, `{"ttl_minutes":140000}`, `{"label":"a\nb"}`, `{"label":"` + strings.Repeat("x", 201) + `"}`, `{"single":true}`} {
 		if code, out := apiPost(t, e, op, "/api/v1/agents/enroll-code", bad); code != 400 {
 			t.Errorf("bad code request %s: %d %s", bad, code, out)
 		}
