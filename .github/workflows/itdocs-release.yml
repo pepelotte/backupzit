@@ -78,6 +78,11 @@ jobs:
         run: |
           go vet ./... && GOOS=windows go vet ./... && go test -count=1 ./...
           mkdir -p ../../dist
+          # GitHub variables win; otherwise packaging/itdocs/console.env.
+          if [ -z "$CONSOLE_URL" ]; then
+            CONSOLE_URL=$(sed -n 's/^ITDOCS_CONSOLE_URL=//p' ../../packaging/itdocs/console.env)
+            CONSOLE_FP=$(sed -n 's/^ITDOCS_CONSOLE_FINGERPRINT=//p' ../../packaging/itdocs/console.env)
+          fi
           if [ -z "$CONSOLE_URL" ]; then echo "::warning::repository variable ITDOCS_CONSOLE_URL is not set: the stick creator cannot reach the backup server"; fi
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
             -ldflags "-s -w -X main.version=$TAG -X main.serverURL=$CONSOLE_URL -X main.serverFingerprint=$CONSOLE_FP" \

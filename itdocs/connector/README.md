@@ -118,8 +118,8 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
   gespeichert unter einem Hash des Codes. Das Windows-Programm holt es **einmal** mit dem Code
   (`POST /api/agent/stick-claim`, öffentlich, 10 Versuche je Adresse und 10 Minuten).
 - Das Programm (`itdocs/stickcreator`, Release-Datei `itdocs-stick-ersteller-<tag>.exe`) kennt
-  Adresse und Zertifikat des Backup-Servers aus den GitHub-Variablen `ITDOCS_CONSOLE_URL` und
-  `ITDOCS_CONSOLE_FINGERPRINT`. Werte ausgeben:
+  Adresse und Zertifikat des Backup-Servers aus `packaging/itdocs/console.env` (oder den
+  GitHub-Variablen `ITDOCS_CONSOLE_URL` und `ITDOCS_CONSOLE_FINGERPRINT`). Werte ausgeben:
   `sudo -u backupzit-connector backupzit-connector -creator-info`.
 
 ## Zweite Quelle: Workspace-App
