@@ -159,7 +159,10 @@ P1=$(( 2048 * 512 )); P2=$(( (2048 + SIZE_MB * 2048) * 512 ))
 mkfs.vfat -F 32 -n RESTORE --offset 2048 "$OUT" $(( SIZE_MB * 1024 )) >/dev/null
 mkfs.vfat -F 16 -n RCONFIG --offset $(( 2048 + SIZE_MB * 2048 )) "$OUT" $(( 16 * 1024 )) >/dev/null
 export MTOOLS_SKIP_CHECK=1
-mcopy -s -i "$OUT@@$P1" "$MED"/* ::/
+# The glob skips dot files: the marker is copied by name. The management
+# agent and the boot menu both look for it.
+mcopy -s -i "$OUT@@$P1" "$MED"/* "$MED/.itdocs-restore-stick" ::/
+mdir -a -i "$OUT@@$P1" ::/.itdocs-restore-stick >/dev/null || { echo "marker file missing on RESTORE" >&2; exit 1; }
 echo "Diese Partition beschreibt der Management-Agent (restore.json)." > "$WORK/LIESMICH.txt"
 mcopy -i "$OUT@@$P2" "$WORK/LIESMICH.txt" ::/
 rm -rf "$WORK"
