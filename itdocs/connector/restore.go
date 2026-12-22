@@ -383,7 +383,9 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 	c.log.Info("restore stick media handed out", "customer", k.CustomerID, "stick", k.ID, "kind", conf["stick_kind"], "code_expires", code.Expires)
 	return map[string]any{"image_url": img.ImageURL, "sha256": strings.ToLower(img.SHA256), "size_bytes": img.SizeBytes,
 		"url_expires_at": nil, "label": stickLabel(number), "config_file": "restore.json",
-		"config_b64": base64.StdEncoding.EncodeToString(b)}, nil
+		"config_b64": base64.StdEncoding.EncodeToString(b), "stick_kind": conf["stick_kind"],
+		// technician sticks get the Windows setups of the writing PC (partition WINSETUP)
+		"winsetup": k.Kind == "technician"}, nil
 }
 
 func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, error) {

@@ -354,3 +354,24 @@ func nullStr(s string) any {
 	}
 	return s
 }
+
+// actToolAccounts lists the local accounts of a Windows on the device.
+func actToolAccounts(ctx context.Context, c *connector, cmd Command) (any, error) {
+	p, err := params[struct {
+		AgentID int64 `json:"agent_id"`
+		Windows struct {
+			Disk      *int `json:"disk"`
+			Partition *int `json:"partition"`
+		} `json:"windows"`
+	}](cmd)
+	if err != nil {
+		return nil, err
+	}
+	if p.Windows.Disk == nil || p.Windows.Partition == nil {
+		return nil, fail("windows: disk und partition fehlen")
+	}
+	if _, err := c.toolAgent(ctx, cmd, p.AgentID); err != nil {
+		return nil, err
+	}
+	return c.toolCall(ctx, p.AgentID, map[string]any{"op": "accounts", "windows": p.Windows})
+}

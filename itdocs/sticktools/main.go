@@ -286,6 +286,50 @@ func (s *server) route(r *http.Request) (any, error) {
 	// --- Windows repairs ---
 	case p == "windows" && get:
 		return windowsInstalls(ctx)
+	case p == "accounts" && get:
+		l, err := listAccounts(ctx, q.Get("vol"))
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"accounts": l}, nil
+	case p == "accounts/change" && post:
+		b, err := body[struct {
+			Vol       string `json:"vol"`
+			RID       uint32 `json:"rid"`
+			Action    string `json:"action"`
+			DropHiber bool   `json:"drop_hiber"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if j := s.jobs.running(); j != nil {
+			return nil, bad("Es läuft schon ein Vorgang: " + j.Title)
+		}
+		msg, err := changeAccount(ctx, b.Vol, b.RID, b.Action, b.DropHiber)
+		if err != nil {
+			return nil, wrapBad(err)
+		}
+		return map[string]any{"done": msg}, nil
+	case p == "winsetup" && get:
+		v, drivers, err := winVersions(ctx)
+		if err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{"versions": v, "drivers": drivers}, nil
+	case p == "winsetup/start" && post:
+		b, err := body[struct {
+			ID string `json:"id"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if j := s.jobs.running(); j != nil {
+			return nil, bad("Es läuft schon ein Vorgang: " + j.Title)
+		}
+		if err := startWindowsSetup(ctx, b.ID); err != nil {
+			return nil, bad(err.Error())
+		}
+		return map[string]any{}, nil
 	case p == "drivers" && get:
 		d, _, err := storageDrivers(ctx, q.Get("vol"))
 		if err != nil {

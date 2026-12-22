@@ -43,3 +43,9 @@ wenn es eine Datei mit Namen gleicher Größe und Endung gibt). Rettungs-Explore
 Dateitypen und Filtern; gerettet wird nie auf die Quellplatte.
 
 Lokaler Test der ganzen Kette: `ITDOCS_RB=<wrapper> ITDOCS_RESCUE_IMG=<bild.img> go test -run RescueOnImage`.
+
+Etappe 6: Konten und Passwörter (lokale Windows-Konten aus der SAM: entsperren, aktivieren, Passwort leeren,
+zu Administratoren, eingebauten Administrator aktivieren; mit chntpw-Werkzeugen und eigener Änderung der
+Kontobits, SAM vorher in „IT DOCS Wartung“). Windows installieren: Setups aus der Partition `WINSETUP` des
+Sticks (vom Management-Agenten angelegt), gewählte Version wird in den Hauptordner geschoben, GRUB startet
+einmalig das Setup (`EFI/itdocs/grubenv`, `itdocs_next=winsetup`, danach `continue` = von der Platte starten).

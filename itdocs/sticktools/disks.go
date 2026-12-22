@@ -165,7 +165,9 @@ func inventory(ctx context.Context, fresh bool) ([]*Disk, error) {
 			if c.FSType == "BitLocker" {
 				p.BitLocker, p.FS = "locked", "bitlocker"
 			}
-			inspectPartition(ctx, p)
+			if !disk.Stick { // the stick's own partitions stay unmounted
+				inspectPartition(ctx, p)
+			}
 			disk.Partitions = append(disk.Partitions, p)
 		}
 		sort.Slice(disk.Partitions, func(i, j int) bool { return disk.Partitions[i].Offset < disk.Partitions[j].Offset })

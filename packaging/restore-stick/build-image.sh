@@ -43,7 +43,7 @@ apt-get -o DPkg::Lock::Timeout=900 install -y --no-install-recommends \
     xserver-xorg-core xserver-xorg-video-all xserver-xorg-input-libinput xinit x11-xserver-utils \
     python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 fonts-dejavu-core \
     libxtst6 libxext6 libxfixes3 libxrandr2 libxdamage1 \
-    smartmontools nvme-cli hdparm dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone dmsetup dosfstools
+    smartmontools nvme-cli hdparm chntpw dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone dmsetup dosfstools
 locale-gen de_DE.UTF-8
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 printf 'XKBLAYOUT="de"\nXKBMODEL="pc105"\n' > /etc/default/keyboard
@@ -104,15 +104,47 @@ cp "$WORK/efi/usr/lib/shim/mmx64.efi" "$MED/EFI/BOOT/mmx64.efi"
 cp "$WORK/efi/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" "$MED/EFI/BOOT/grubx64.efi"
 for d in "$MED/EFI/BOOT" "$MED/EFI/ubuntu"; do
     cat > "$d/grub.cfg" <<'GRUB'
+# The stick's tools set itdocs_next=winsetup to start the Windows setup on
+# the partition WINSETUP once; while the setup restarts the computer, the
+# stick offers to go on from the disk.
+search --no-floppy --set=root --file /.itdocs-restore-stick
 set timeout=2
-set default=0
-menuentry "IT DOCS Restore-Stick" {
+set default=itdocs
+set envfile=/EFI/itdocs/grubenv
+if [ -s $envfile ]; then
+    load_env --file $envfile itdocs_next
+fi
+if [ "$itdocs_next" = "winsetup" ]; then
+    set itdocs_next=continue
+    save_env --file $envfile itdocs_next
+    set default=winsetup
+    set timeout=0
+elif [ "$itdocs_next" = "continue" ]; then
+    set default=disk
+    set timeout=5
+fi
+menuentry "Windows-Installation fortsetzen (von der Platte starten)" --id disk {
+    exit
+}
+menuentry "IT DOCS Restore-Stick" --id itdocs {
     search --no-floppy --set=root --file /.itdocs-restore-stick
+    if [ -n "$itdocs_next" ]; then
+        set itdocs_next=
+        save_env --file $envfile itdocs_next
+    fi
     linux /casper/vmlinuz boot=casper quiet splash noprompt fsck.mode=skip ---
     initrd /casper/initrd
 }
+menuentry "Windows-Setup vom Stick" --id winsetup {
+    search --no-floppy --set=root --label WINSETUP
+    chainloader /efi/boot/bootx64.efi
+}
 GRUB
 done
+# GRUB's environment block (1 KiB), written by the tools before a restart
+# into the Windows setup.
+mkdir -p "$MED/EFI/itdocs"
+{ printf '# GRUB Environment Block\n'; head -c $(( 1024 - 25 )) /dev/zero | tr '\0' '#'; } > "$MED/EFI/itdocs/grubenv"
 
 # The image: room for the medium plus 10 %, then RCONFIG.
 SIZE_MB=$(( $(du -sm "$MED" | cut -f1) * 11 / 10 + 64 ))

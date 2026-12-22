@@ -46,6 +46,7 @@ type remoteRequest struct {
 	Serials   map[string]string `json:"serials"`   // disk number -> serial the app saw
 	JobID     string            `json:"job_id"`
 	List      rescueListRequest `json:"list"`
+	Windows   planRef           `json:"windows"` // op accounts
 }
 
 func (s *server) remote(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +168,16 @@ func (s *server) remoteDo(ctx context.Context, req remoteRequest) (any, error) {
 		return map[string]any{}, nil
 	case "rescue_list":
 		return rescueListForApp(ctx, req.List)
+	case "accounts":
+		vol, err := s.winVolFor(ctx, req.Windows)
+		if err != nil {
+			return nil, err
+		}
+		l, err := listAccounts(ctx, vol)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"accounts": l}, nil
 	}
 	return nil, errors.New("unbekannter Auftrag")
 }
@@ -203,6 +214,8 @@ type appPlan struct {
 	Clear     []string        `json:"clear"`
 	Serial4   string          `json:"serial_last4"`
 	Candidate string          `json:"candidate_id"`
+	RID       uint32          `json:"rid"`
+	Action    string          `json:"action"`
 	SearchID  string          `json:"search_id"`
 	Items     []string        `json:"items"`
 }
@@ -361,6 +374,33 @@ func (s *server) translate(ctx context.Context, p appPlan, req remoteRequest) (*
 		}
 		ex.warnings = []string{hiberNote}
 		ex.run = func(ctx context.Context, j *Job) (any, error) { return uefiRepair(ctx, j, ur) }
+	case "account":
+		vol, err := winVol(p.Windows)
+		if err != nil {
+			return nil, err
+		}
+		a, err := findAccount(ctx, vol, p.RID)
+		if err != nil {
+			return nil, err
+		}
+		text, ok := accountActionText[p.Action]
+		if !ok || !contains(a.Actions, p.Action) {
+			return nil, fmt.Errorf("„%s“ passt nicht zum Konto %s", text, a.Name)
+		}
+		ex.title = "Konto " + a.Name + ": " + text
+		ex.summary = []string{fmt.Sprintf("%s für das Konto „%s“ in %s. Die Kontodatei (SAM) wird vorher gesichert", text, a.Name, p.Windows.desc(disks))}
+		if p.Action == "clear_password" || p.Action == "enable_admin" {
+			ex.warnings = append(ex.warnings, "Mit Windows verschlüsselte Daten des Kontos gehen verloren: gespeicherte Browser-, WLAN- und Netzlaufwerk-Passwörter, EFS-Dateien. Die Windows-Hello-PIN muss neu eingerichtet werden")
+		}
+		ex.warnings = append(ex.warnings, hiberNote)
+		rid, action := p.RID, p.Action
+		ex.run = func(ctx context.Context, j *Job) (any, error) {
+			msg, err := changeAccount(ctx, vol, rid, action, true)
+			if err == nil {
+				j.logf("%s", msg)
+			}
+			return map[string]any{"done": msg}, err
+		}
 	case "storage_driver":
 		vol, err := winVol(p.Windows)
 		if err != nil {
@@ -927,4 +967,39 @@ func resultForApp(tool string, r any) any {
 		return map[string]any{"search_id": m["search_id"], "engines": list, "found_named": m["named"], "found_by_type": m["carved"]}
 	}
 	return m
+}
+
+// winVolFor finds the Windows partition of a plan reference.
+func (s *server) winVolFor(ctx context.Context, r planRef) (string, error) {
+	disks, err := inventory(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	if r.Disk == nil || r.Partition == nil {
+		return "", errors.New("Windows fehlt")
+	}
+	d := findDisk(disks, *r.Disk)
+	if d == nil || d.Stick {
+		return "", errors.New("Platte nicht gefunden")
+	}
+	for _, p := range d.Partitions {
+		if p.Number == *r.Partition && p.Windows != "" {
+			return filepath.Base(p.Path), nil
+		}
+	}
+	return "", errors.New("Auf dieser Partition wurde kein Windows gefunden")
+}
+
+func (r planRef) desc(disks []*Disk) string {
+	if r.Disk == nil || r.Partition == nil {
+		return "Windows"
+	}
+	if d := findDisk(disks, *r.Disk); d != nil {
+		for _, p := range d.Partitions {
+			if p.Number == *r.Partition && p.Windows != "" {
+				return fmt.Sprintf("%s (Platte %d, Partition %d)", p.Windows, d.Number, p.Number)
+			}
+		}
+	}
+	return fmt.Sprintf("Windows auf Platte %d, Partition %d", *r.Disk, *r.Partition)
 }

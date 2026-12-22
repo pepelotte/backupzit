@@ -89,6 +89,7 @@ var actions = map[string]handler{
 	"tool.run":             actToolRun,
 	"tool.cancel":          actToolCancel,
 	"tool.rescue_list":     actToolRescueList,
+	"tool.accounts":        actToolAccounts,
 	"restore.check_source": actRestoreCheckSource,
 	"restore.estimate":     actRestoreEstimate,
 	"restore.start":        actRestoreStart,

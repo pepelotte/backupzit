@@ -117,7 +117,7 @@ function modal(...kids) {
 }
 function confirmDlg(title, text, okText, danger) {
   return new Promise((res) => {
-    modal(h('h2', {}, title), h('div', {class: 'soft', style: 'line-height:1.5'}, text),
+    modal(h('h2', {}, title), h('div', {class: 'soft', style: 'line-height:1.5;white-space:pre-line'}, text),
       h('div', {class: 'row', style: 'justify-content:flex-end'},
         h('button', {class: 'btn', onclick: () => { closeModal(); res(false); }}, 'Abbrechen'),
         h('button', {class: 'btn ' + (danger ? 'danger' : 'pri'), onclick: () => { closeModal(); res(true); }}, okText)));
@@ -283,7 +283,9 @@ views.tools = () => frame('Weitere Werkzeuge', [
     tcard('🗂', 'Dateien (Explorer)', 'Windows-Platten durchsuchen, Dateien kopieren, Textdateien bearbeiten.', () => go('files')),
     tcard('⚙', 'Registry von Windows', 'Registry des nicht laufenden Windows ansehen und ändern.', () => go('registry')),
     tcard('⏻', 'Windows-Start reparieren (UEFI)', 'Schreibt Startdateien und Starteintrag neu, wie diskpart + bcdboot.', () => go('uefi')),
-    tcard('⛁', 'Festplatten-Treiber zurücksetzen', 'Nach Wechsel AHCI ↔ RAID oder neuer Hardware.', () => go('drivers'))),
+    tcard('⛁', 'Festplatten-Treiber zurücksetzen', 'Nach Wechsel AHCI ↔ RAID oder neuer Hardware.', () => go('drivers')),
+    tcard('🔑', 'Konten und Passwörter', 'Lokale Konten entsperren, aktivieren, Passwort leeren, Administrator.', () => go('accounts')),
+    tcard('⊞', 'Windows installieren', 'Windows 11, Server 2025 oder 2022 vom Stick installieren.', () => go('winsetup'))),
   h('div', {class: 'sect'}, 'Platten'),
   h('div', {class: 'grid3'},
     tcard('♥', 'Platten prüfen', 'Zustand, Lebensdauer, Betriebsstunden und Oberflächentest.', () => go('health')),
