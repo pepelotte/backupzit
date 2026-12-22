@@ -20,8 +20,8 @@ import (
 
 const (
 	PathStickClaim  = "/api/agent/stick-claim"
-	stickClaimMax   = 64 << 10
-	stickClaimTries = 10 // per address and 10 minutes
+	stickClaimMax   = 32 << 20 // the medium carries the remote maintenance agent (some MB)
+	stickClaimTries = 10       // per address and 10 minutes
 )
 
 var claimID = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -85,7 +85,7 @@ func (s *Server) registerAPIStickClaims(mux *http.ServeMux) {
 		case !claimID.MatchString(req.ID):
 			return nil, apiErr(http.StatusBadRequest, "id must be 64 hex characters")
 		case err != nil || len(blob) == 0 || len(blob) > stickClaimMax:
-			return nil, apiErr(http.StatusBadRequest, "blob must be base64, up to 64 KB")
+			return nil, apiErr(http.StatusBadRequest, "blob must be base64, up to 32 MB")
 		case req.Expires.Before(time.Now()) || req.Expires.After(time.Now().Add(24*time.Hour)):
 			return nil, apiErr(http.StatusBadRequest, "expires_at must be within 24 hours")
 		}

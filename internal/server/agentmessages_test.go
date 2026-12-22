@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -108,6 +109,11 @@ func TestStickClaims(t *testing.T) {
 	exp := time.Now().Add(30 * time.Minute).UTC().Format(time.RFC3339)
 	if code, out := apiPost(t, e, op, "/api/v1/stick-claims", `{"id":"`+id+`","blob":"c2VjcmV0","expires_at":"`+exp+`"}`); code != 202 {
 		t.Fatalf("put: %d %s", code, out)
+	}
+	// a technician stick's medium carries the remote maintenance agent: MBs
+	big := base64.StdEncoding.EncodeToString(make([]byte, 8<<20))
+	if code, out := apiPost(t, e, op, "/api/v1/stick-claims", `{"id":"`+strings.Repeat("ef", 32)+`","blob":"`+big+`","expires_at":"`+exp+`"}`); code != 202 {
+		t.Fatalf("big medium: %d %.200s", code, out)
 	}
 	if code, _ := apiPost(t, e, op, "/api/v1/stick-claims", `{"id":"x","blob":"c2VjcmV0","expires_at":"`+exp+`"}`); code != 400 {
 		t.Errorf("bad id accepted: %d", code)

@@ -146,7 +146,7 @@ func httpClient() *http.Client {
 				return nil
 			}}
 	}
-	return &http.Client{Timeout: 60 * time.Second, Transport: tr}
+	return &http.Client{Timeout: 5 * time.Minute, Transport: tr}
 }
 
 func fetchMedium(code string) (*medium, error) {
@@ -166,7 +166,7 @@ func fetchMedium(code string) (*medium, error) {
 	var r struct {
 		Blob string `json:"blob"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&r); err != nil {
 		return nil, err
 	}
 	sealed, err := base64.StdEncoding.DecodeString(r.Blob)
