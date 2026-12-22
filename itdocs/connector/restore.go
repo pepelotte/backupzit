@@ -33,6 +33,11 @@ type stickWrite struct {
 	ETASeconds int    `json:"eta_seconds"`
 	Error      string `json:"error,omitempty"`
 	State      string `json:"state"` // writing | ready | failed
+	// Where it stands or stopped (sticklog.go): step id, error code and the
+	// technical detail for IT DOCS.
+	Step   string `json:"step,omitempty"`
+	Code   string `json:"code,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type stickRec struct {
@@ -51,6 +56,9 @@ type stickRec struct {
 	TechnicianID   string `json:"technician_id,omitempty"`
 	TechnicianName string `json:"technician_name,omitempty"`
 	Name           string `json:"name,omitempty"`
+	// Write protocol (sticklog.go); WriteID marks one attempt.
+	WriteID string       `json:"write_id,omitempty"`
+	Events  []stickEvent `json:"events,omitempty"`
 }
 
 type logEntry struct {
@@ -320,6 +328,7 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 	p := struct{ StickID string }{stickID}
 	img := c.cfg.RestoreStick
 	if img.ImageURL == "" || len(img.SHA256) != 64 || img.SizeBytes <= 0 {
+		c.mediaFailed(cmd, stickID, "no_image", "Das Abbild für Restore-Sticks ist am Backup-Server nicht eingerichtet (restore_stick fehlt)")
 		return nil, fail("Das Abbild für Restore-Sticks ist am Backup-Server noch nicht eingerichtet")
 	}
 	c.rs.mu.Lock()
@@ -334,6 +343,7 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 		return nil, err
 	}
 	if k.Revoked || time.Now().After(expires) {
+		c.mediaFailed(cmd, stickID, "stick_expired", "Stick ist abgelaufen oder gesperrt, keine Daten ausgegeben")
 		return nil, fail("Der Stick ist abgelaufen oder gesperrt. Bitte einen neuen Stick erstellen")
 	}
 	// Customer sticks: the code is valid for 30 days, so the stick can be
@@ -350,10 +360,12 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 	if err := c.bz.call(ctx, http.MethodPost, "/agents/enroll-code", map[string]any{
 		"ttl_minutes": ttl, "single_use": false, "label": stickEnrollLabel(k.CustomerID, k.ID),
 	}, &code); err != nil {
+		c.mediaFailed(cmd, stickID, "enroll_code", "Anmeldecode am Backup-Server nicht erzeugt: "+err.Error())
 		return nil, err
 	}
 	rec, err := recoveryJSON(code.Code)
 	if err != nil {
+		c.mediaFailed(cmd, stickID, "config", "restore.json nicht erzeugt: "+err.Error())
 		return nil, err
 	}
 	var conf map[string]any
@@ -363,6 +375,7 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 	conf["stick_kind"] = "customer"
 	if k.Kind == "technician" {
 		if err := c.techStickConfig(conf, k); err != nil {
+			c.mediaFailed(cmd, stickID, "config", "Techniker-Daten nicht erzeugt: "+err.Error())
 			return nil, err
 		}
 	}
@@ -373,24 +386,36 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 	}
 	b, _ := json.Marshal(conf)
 	ce, _ := time.Parse(time.RFC3339, code.Expires)
+	_, hasMesh := conf["mesh_agent_b64"]
 	c.rs.mu.Lock()
 	k.CodeExpires = ce
-	if k.Write == nil || k.Write.State != "writing" {
-		k.Write, k.WriteAt = &stickWrite{State: "writing"}, time.Now()
-	}
+	// Every hand-out is a new attempt with its own id; the protocol keeps
+	// the earlier attempts until it is full.
+	k.WriteID = newWriteID()
+	k.Write, k.WriteAt = &stickWrite{State: "writing", Step: "media"}, time.Now()
+	c.addEvent(k, stickEvent{Source: "backup_server", Step: "media", Level: "info",
+		Text: fmt.Sprintf("Daten ausgegeben: Abbild %s (%d Bytes, SHA-256 %s…), restore.json %d Bytes, Fernwartung %s, Windows-Setups %s, Stick-Art %s",
+			imageVersion(img.ImageURL), img.SizeBytes, strings.ToLower(img.SHA256)[:12], len(b), yesNo(hasMesh),
+			yesNo(k.Kind == "technician"), conf["stick_kind"])}, true)
+	writeID := k.WriteID
 	_ = c.rs.save()
 	c.rs.mu.Unlock()
-	c.log.Info("restore stick media handed out", "customer", k.CustomerID, "stick", k.ID, "kind", conf["stick_kind"], "code_expires", code.Expires)
 	return map[string]any{"image_url": img.ImageURL, "sha256": strings.ToLower(img.SHA256), "size_bytes": img.SizeBytes,
 		"url_expires_at": nil, "label": stickLabel(number), "config_file": "restore.json",
-		"config_b64": base64.StdEncoding.EncodeToString(b), "stick_kind": conf["stick_kind"],
+		"config_b64": base64.StdEncoding.EncodeToString(b), "config_size_bytes": len(b), "stick_kind": conf["stick_kind"],
 		// technician sticks get the Windows setups of the writing PC (partition WINSETUP)
-		"winsetup": k.Kind == "technician"}, nil
+		"winsetup": k.Kind == "technician",
+		// write_id goes back with every stick.progress of this attempt
+		"write_id": writeID, "image_version": imageVersion(img.ImageURL), "layout": stickLayout}, nil
 }
 
 func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, error) {
 	p, err := params[struct {
-		StickID string `json:"stick_id"`
+		StickID string       `json:"stick_id"`
+		WriteID string       `json:"write_id"`
+		Phase   string       `json:"phase"` // older agents: their name for the step
+		Source  string       `json:"source"`
+		Events  []stickEvent `json:"events"`
 		stickWrite
 	}](cmd)
 	if err != nil {
@@ -408,13 +433,86 @@ func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	if p.WriteID != "" && k.WriteID != "" && p.WriteID != k.WriteID {
+		// An older attempt reports late: keep it in the protocol, not as state.
+		for _, e := range limitEvents(p.Events) {
+			e.WriteID = p.WriteID
+			c.addEvent(k, e, false)
+		}
+		c.addEvent(k, stickEvent{Source: "backup_server", Level: "warning", Code: "old_attempt", WriteID: p.WriteID,
+			Text: "Meldung zu einem früheren Schreibversuch, Zustand nicht übernommen: " + p.State}, false)
+		return map[string]any{"ignored": "old_attempt"}, s.save()
+	}
 	w := p.stickWrite
 	w.Percent = min(max(w.Percent, 0), 100)
-	if len(w.Error) > 500 {
-		w.Error = w.Error[:500]
+	w.Error = cleanText(w.Error, 500)
+	w.Detail = cleanText(w.Detail, stickTextMax)
+	if w.Step == "" {
+		w.Step = p.Phase
+	}
+	w.Step, w.Code = cleanID(w.Step), cleanID(w.Code)
+	for _, e := range limitEvents(p.Events) {
+		c.addEvent(k, e, false)
+	}
+	prev := k.Write
+	changed := prev == nil || prev.State != w.State || prev.Step != w.Step || prev.Code != w.Code
+	if changed {
+		src := p.Source
+		if src == "" {
+			src = "agent"
+		}
+		e := stickEvent{Source: src, Step: w.Step, Level: "info", Code: w.Code,
+			Text: fmt.Sprintf("Zustand %s, Schritt %s, %d %%", w.State, orDash(w.Step), w.Percent)}
+		if w.State == "failed" {
+			e.Level, e.Text = "error", fmt.Sprintf("Fehlgeschlagen im Schritt %s: %s", orDash(w.Step), orDash(w.Error))
+			if w.Detail != "" {
+				e.Text += " | Detail: " + w.Detail
+			}
+		}
+		c.addEvent(k, e, true)
 	}
 	k.Write, k.WriteAt = &w, time.Now()
-	return map[string]any{}, s.save()
+	return map[string]any{"write_id": k.WriteID}, s.save()
+}
+
+func limitEvents(ev []stickEvent) []stickEvent {
+	if len(ev) > stickEventsPerCall {
+		ev = ev[len(ev)-stickEventsPerCall:]
+	}
+	return ev
+}
+
+// mediaFailed notes in the protocol why no media was handed out.
+func (c *connector) mediaFailed(cmd Command, stickID, code, text string) {
+	c.rs.mu.Lock()
+	defer c.rs.mu.Unlock()
+	k, err := c.rs.stickFor(cmd, stickID)
+	if err != nil {
+		return
+	}
+	c.addEvent(k, stickEvent{Source: "backup_server", Step: "media", Level: "error", Code: code, Text: text}, true)
+	k.Write, k.WriteAt = &stickWrite{State: "failed", Step: "media", Code: code, Error: "Der Backup-Server konnte die Daten für den Stick nicht bereitstellen."}, time.Now()
+	_ = c.rs.save()
+}
+
+func imageVersion(url string) string {
+	i := strings.LastIndex(url, "/")
+	n := strings.TrimSuffix(url[i+1:], ".img")
+	return strings.TrimPrefix(n, "itdocs-restore-stick-")
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "ja"
+	}
+	return "nein"
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "–"
+	}
+	return s
 }
 
 // ---- restores
@@ -877,8 +975,12 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 			state = "expired"
 		case online[k.ID] > 0:
 			state = "in_use"
-		case k.Write != nil && k.Write.State == "writing" && now.Sub(k.WriteAt) > 10*time.Minute:
-			k.Write.State, k.Write.Error, changed = "failed", "Keine Rückmeldung vom Management-Agenten", true
+		case k.Write != nil && k.Write.State == "writing" && now.Sub(k.WriteAt) > stickNoProgress:
+			c.addEvent(k, stickEvent{Source: "backup_server", Step: k.Write.Step, Level: "error", Code: "no_progress",
+				Text: fmt.Sprintf("Seit %d Minuten keine Meldung (letzter Schritt %s, %d %%). Plattform oder Management-Agent melden nicht weiter.",
+					int(stickNoProgress.Minutes()), orDash(k.Write.Step), k.Write.Percent)}, true)
+			k.Write.State, k.Write.Code, changed = "failed", "no_progress", true
+			k.Write.Error = "Keine Rückmeldung vom Management-Agenten"
 			state = "failed"
 		case k.Write != nil:
 			state = k.Write.State
@@ -904,11 +1006,15 @@ func (c *connector) restoreStatus(ctx context.Context) (map[string]any, bool, er
 		}
 		if k.Write != nil {
 			w := map[string]any{"device_id": k.Write.DeviceID, "usb_model": k.Write.USBModel, "percent": k.Write.Percent,
-				"eta_seconds": k.Write.ETASeconds, "error": nil}
+				"eta_seconds": k.Write.ETASeconds, "error": nil, "state": k.Write.State, "step": k.Write.Step,
+				"code": k.Write.Code, "detail": k.Write.Detail, "write_id": k.WriteID, "updated_at": k.WriteAt.UTC().Format(time.RFC3339)}
 			if k.Write.Error != "" {
 				w["error"] = k.Write.Error
 			}
 			m["write"] = w
+		}
+		if len(k.Events) > 0 {
+			m["log"] = eventsView(k.Events, 30)
 		}
 		sticks = append(sticks, m)
 	}

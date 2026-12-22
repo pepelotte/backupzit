@@ -66,6 +66,13 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
   Anmeldecode mit der Bezeichnung `itdocs:<kunde>:stick:<stick_id>` an (30 Tage, mehrfach) und gibt
   ihn in `restore.json` (`config_b64`) mit dem Abbild aus `restore_stick` zurück. Läuft der Stick ab
   oder wird gesperrt, widerruft der Connector die Codes.
+- **Schreib-Protokoll je Stick** (`sticklog.go`): Jede Ausgabe von `stick.media` ist ein neuer
+  Versuch mit `write_id`. Die Antwort enthält dazu `layout` (Aufbau des Abbilds), `image_version` und
+  `config_size_bytes`. `stick.progress` nimmt `write_id`, `step`, `code`, `error` (Text für Kunden),
+  `detail` (technisch) und `events` (Protokollzeilen von Plattform und Agent) an. Im Stand stehen je
+  Stick `write.step/code/detail` und die letzten 30 Zeilen (`log`), alles mit `stick.log`. Ohne
+  Meldung seit 15 Minuten: `failed`, Code `no_progress`. Fehler stehen auch im Journal
+  (`restore stick write`). Nie im Protokoll: `config_b64`, Anmeldecode, Tokens.
 - **Geräte vom Stick** (`restore_agents`): Recovery-Agenten mit dieser Bezeichnung. Das Kennwort
   am Bildschirm ist aus der Agent-UUID abgeleitet (`pairingCode`).
 - **`restore.start`:** Plan als Text, Bestätigung `backup.restore` + Kunde + SHA-256 des Plans,

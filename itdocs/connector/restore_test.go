@@ -192,7 +192,37 @@ func TestRestoreFlow(t *testing.T) {
 		con.codes[0]["label"] != "itdocs:"+customer+":stick:"+stickIDForTest || con.codes[0]["ttl_minutes"] != float64(43200) {
 		t.Fatalf("restore.json %s, code %v", conf, con.codes)
 	}
-	if _, err := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "state": "ready", "percent": 100, "usb_model": "SanDisk Ultra"}); err != nil {
+	wid, _ := res["write_id"].(string)
+	if len(wid) != 16 || res["layout"] == nil || res["image_version"] != "restore" || res["config_size_bytes"] != len(conf) {
+		t.Fatalf("media protocol fields: %v %v %v", wid, res["image_version"], res["config_size_bytes"])
+	}
+	// Protocol: agent events and a failure, an old attempt, then success.
+	if _, err := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "write_id": wid, "state": "failed", "step": "find_partitions",
+		"code": "image_layout", "error": "Das Abbild hat nicht den erwarteten Aufbau.", "detail": "partition 1 RESTORE: marker\nfile missing\u0007",
+		"events": []map[string]any{{"source": "agent", "step": "download", "level": "info", "text": "Abbild geladen"},
+			{"source": "agent", "step": "find_partitions", "level": "error", "code": "image_layout", "text": "Marker fehlt"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "write_id": "0000000000000000", "state": "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	lg, err := do("stick.log", map[string]any{"stick_id": stickIDForTest})
+	ev, _ := lg["events"].([]map[string]any)
+	if err != nil || len(ev) != 5 || ev[0]["step"] != "media" || ev[0]["source"] != "backup_server" || ev[3]["level"] != "error" ||
+		!strings.Contains(ev[3]["text"].(string), "find_partitions") || !strings.Contains(ev[3]["text"].(string), "marker file missing") ||
+		strings.Contains(ev[3]["text"].(string), "\u0007") || ev[4]["code"] != "old_attempt" {
+		t.Fatalf("stick.log: %v %v", ev, err)
+	}
+	for _, e := range ev {
+		if strings.Contains(e["text"].(string), "tok-123") {
+			t.Fatal("secret in the protocol")
+		}
+	}
+	st0, _, _ := c.restoreStatus(ctx)
+	if w := st0["sticks"].([]map[string]any)[0]["write"].(map[string]any); w["state"] != "failed" || w["step"] != "find_partitions" || w["code"] != "image_layout" {
+		t.Fatalf("write view: %v", w)
+	}
+	if _, err := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "write_id": wid, "state": "ready", "percent": 100, "usb_model": "SanDisk Ultra"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := do("stick.extend", map[string]any{"stick_id": stickIDForTest, "ttl_hours": 720}); err == nil {
