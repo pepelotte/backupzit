@@ -69,7 +69,6 @@ func main() {
 	check := flag.Bool("check", false, "test the connections to the console, the platform and Backblaze, then exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	showStickKey := flag.Bool("stick-key", false, "print the public key for technician sticks (packaging/restore-stick/stick-sign.pub), then exit")
-	creatorInfo := flag.Bool("creator-info", false, "print the console address and certificate for the stick creator (GitHub variables), then exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("backupzit-connector", version)
@@ -99,13 +98,6 @@ func main() {
 	c := newConnector(cfg, log)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if *creatorInfo {
-		if err := c.printCreatorInfo(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "backupzit-connector:", err)
-			os.Exit(1)
-		}
-		return
-	}
 	if *check {
 		if !c.check(ctx) {
 			os.Exit(1)

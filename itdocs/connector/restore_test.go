@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -102,7 +100,6 @@ type restoreConsole struct {
 	codes     []map[string]any
 	revokes   []map[string]any
 	restores  []map[string]any
-	claims    []map[string]any
 	runStatus string
 }
 
@@ -143,9 +140,6 @@ func (f *restoreConsole) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && p == "/agents/enroll-code":
 		f.codes = append(f.codes, readBody(r))
 		writeJSON(w, 202, map[string]any{"code": fakeCode, "expires": "2027-01-14T10:00:00Z"})
-	case r.Method == "POST" && p == "/stick-claims":
-		f.claims = append(f.claims, readBody(r))
-		writeJSON(w, 200, map[string]any{})
 	case r.Method == "POST" && p == "/agents/enroll-codes/revoke":
 		f.revokes = append(f.revokes, readBody(r))
 		writeJSON(w, 202, map[string]any{"revoked": 1})
@@ -197,22 +191,6 @@ func TestRestoreFlow(t *testing.T) {
 	if !strings.Contains(string(conf), `"token":"tok-123"`) || !strings.Contains(string(conf), stickIDForTest) ||
 		con.codes[0]["label"] != "itdocs:"+customer+":stick:"+stickIDForTest || con.codes[0]["ttl_minutes"] != float64(43200) {
 		t.Fatalf("restore.json %s, code %v", conf, con.codes)
-	}
-	// The stick creator gets the same medium with a short code.
-	res, err = do("stick.claim_code", map[string]any{"stick_id": stickIDForTest})
-	if err != nil || len(res["claim_code"].(string)) != 9 || res["download_url"] != "https://example/restore.exe" {
-		t.Fatalf("stick.claim_code: %v %v", res, err)
-	}
-	cl := con.claims[0]
-	if cl["id"] != claimID(res["claim_code"].(string)) || strings.Contains(fmt.Sprint(cl), "tok-123") {
-		t.Fatalf("claim: %v", cl)
-	}
-	sealed, _ := base64.StdEncoding.DecodeString(cl["blob"].(string))
-	if b, err := openClaimForTest(strings.ToLower(res["claim_code"].(string)), sealed); err != nil || !strings.Contains(string(b), stickIDForTest) {
-		t.Fatalf("open claim: %s %v", b, err)
-	}
-	if _, err := openClaimForTest("AAAA-AAAA", sealed); err == nil {
-		t.Fatal("wrong code opened the claim")
 	}
 	if _, err := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "state": "ready", "percent": 100, "usb_model": "SanDisk Ultra"}); err != nil {
 		t.Fatal(err)
@@ -318,13 +296,4 @@ func TestRestoreFlow(t *testing.T) {
 	if _, err := do("vm.delete", map[string]any{}); err != errNoVirtualization {
 		t.Errorf("vm.delete: %v", err)
 	}
-}
-
-func openClaimForTest(code string, sealed []byte) ([]byte, error) {
-	blk, _ := aes.NewCipher(claimKey(code))
-	gcm, _ := cipher.NewGCM(blk)
-	if len(sealed) < gcm.NonceSize() {
-		return nil, fmt.Errorf("short")
-	}
-	return gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], []byte("itdocs-claim/v1"))
 }

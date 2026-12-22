@@ -83,7 +83,6 @@ var actions = map[string]handler{
 	"stick.media":          actStickMedia,
 	"stick.progress":       actStickProgress,
 	"stick.assign":         actStickAssign,
-	"stick.claim_code":     actStickClaimCode,
 	"mesh.settings":        actMeshSettings,
 	"tool.inspect":         actToolInspect,
 	"tool.check":           actToolCheck,

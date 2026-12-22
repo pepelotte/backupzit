@@ -34,6 +34,6 @@ done
 for fmt in deb rpm; do
     $NFPM package --config itdocs/connector/packaging/nfpm.yaml --packager "$fmt" --target dist/
 done
-(cd dist && sha256sum backupzit-server* backupzit-connector* itdocs-restore-stick-* itdocs-stick-ersteller-* > SHA256SUMS 2>/dev/null || \
+(cd dist && sha256sum backupzit-server* backupzit-connector* itdocs-restore-stick-* > SHA256SUMS 2>/dev/null || \
     sha256sum backupzit-server* backupzit-connector* > SHA256SUMS)
 ls -l dist/

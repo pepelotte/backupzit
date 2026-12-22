@@ -69,24 +69,6 @@ jobs:
         run: |
           go vet ./... && go test -count=1 ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../../bin/stick/itdocs-tools .
-      - name: Test and build the stick creator (Windows)
-        working-directory: itdocs/stickcreator
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
-          CONSOLE_URL: ${{ vars.ITDOCS_CONSOLE_URL }}
-          CONSOLE_FP: ${{ vars.ITDOCS_CONSOLE_FINGERPRINT }}
-        run: |
-          go vet ./... && GOOS=windows go vet ./... && go test -count=1 ./...
-          mkdir -p ../../dist
-          # GitHub variables win; otherwise packaging/itdocs/console.env.
-          if [ -z "$CONSOLE_URL" ]; then
-            CONSOLE_URL=$(sed -n 's/^ITDOCS_CONSOLE_URL=//p' ../../packaging/itdocs/console.env)
-            CONSOLE_FP=$(sed -n 's/^ITDOCS_CONSOLE_FINGERPRINT=//p' ../../packaging/itdocs/console.env)
-          fi
-          if [ -z "$CONSOLE_URL" ]; then echo "::warning::repository variable ITDOCS_CONSOLE_URL is not set: the stick creator cannot reach the backup server"; fi
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
-            -ldflags "-s -w -X main.version=$TAG -X main.serverURL=$CONSOLE_URL -X main.serverFingerprint=$CONSOLE_FP" \
-            -o "../../dist/itdocs-stick-ersteller-$TAG.exe" .
       - name: Build the restore stick image
         env:
           TAG: ${{ steps.v.outputs.tag }}
@@ -127,4 +109,4 @@ jobs:
           EOF
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "BackupZit $BASE (itdocs ${TAG##*-itdocs.})" --notes-file notes.md \
-            dist/backupzit-server* dist/backupzit-connector* dist/itdocs-restore-stick-* dist/itdocs-stick-ersteller-* dist/SHA256SUMS
+            dist/backupzit-server* dist/backupzit-connector* dist/itdocs-restore-stick-* dist/SHA256SUMS

@@ -111,17 +111,6 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
   haben (Seriennummern) oder der Kunde „Wartung beenden“ gedrückt hat.
 - `tool_jobs` merkt sich der Connector 7 Tage (`restore-state.json`).
 
-### Stick-Ersteller (`stick.claim_code`)
-
-- Der Connector legt das Medium des Sticks (Abbild-Link und `restore.json`) verschlüsselt beim
-  Backup-Server ab (`POST /api/v1/stick-claims`), Schlüssel aus dem Code (PBKDF2, 200.000 Runden),
-  gespeichert unter einem Hash des Codes. Das Windows-Programm holt es **einmal** mit dem Code
-  (`POST /api/agent/stick-claim`, öffentlich, 10 Versuche je Adresse und 10 Minuten).
-- Das Programm (`itdocs/stickcreator`, Release-Datei `itdocs-stick-ersteller-<tag>.exe`) kennt
-  Adresse und Zertifikat des Backup-Servers aus `packaging/itdocs/console.env` (oder den
-  GitHub-Variablen `ITDOCS_CONSOLE_URL` und `ITDOCS_CONSOLE_FINGERPRINT`). Werte ausgeben:
-  `sudo -u backupzit-connector backupzit-connector -creator-info`.
-
 ## Zweite Quelle: Workspace-App
 
 Den Backup-Schlüssel fordert die Workspace-App an, nicht die Management-Plattform. Der Connector

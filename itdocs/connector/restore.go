@@ -175,7 +175,21 @@ func actStickCreate(ctx context.Context, c *connector, cmd Command) (any, error)
 	}
 	switch p.Kind {
 	case "technician":
-		return actTechStickCreate(ctx, c, cmd)
+		// Written right away by the management agent: the medium comes with
+		// the answer, under the same confirmation.
+		res, err := actTechStickCreate(ctx, c, cmd)
+		if err != nil {
+			return nil, err
+		}
+		m := res.(map[string]any)
+		// The stick exists even if its medium cannot be made now; it can be
+		// written later with stick.media.
+		if media, err := c.stickMedia(ctx, cmd, m["stick_id"].(string)); err == nil {
+			m["media"] = media
+		} else {
+			m["media"], m["media_error"] = nil, err.Error()
+		}
+		return m, nil
 	case "", "customer":
 	default:
 		return nil, fail("kind: customer oder technician")
@@ -276,10 +290,28 @@ func actStickExtend(ctx context.Context, c *connector, cmd Command) (any, error)
 // management platform may ask (not in workspaceActions).
 func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) {
 	p, err := params[struct {
-		StickID string `json:"stick_id"`
+		StickID      string `json:"stick_id"`
+		ConfirmToken string `json:"confirm_token"`
 	}](cmd)
 	if err != nil {
 		return nil, err
+	}
+	c.rs.mu.Lock()
+	k, err := c.rs.stickFor(cmd, p.StickID)
+	tech := k != nil && k.Kind == "technician"
+	c.rs.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if tech {
+		// A technician stick unlocks all tools: writing it again needs the
+		// second factor of a technician, like creating it.
+		if cmd.fromWorkspace {
+			return nil, &userError{errWorkspaceAction.Error()}
+		}
+		if _, err := c.confirmStaff(ctx, cmd, p.ConfirmToken, "backup.stick.media", p.StickID); err != nil {
+			return nil, err
+		}
 	}
 	return c.stickMedia(ctx, cmd, p.StickID)
 }

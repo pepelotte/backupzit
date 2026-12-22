@@ -57,6 +57,9 @@ func TestTechnicianStick(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stick.create: %v", err)
 	}
+	if m, _ := res["media"].(map[string]any); m == nil || m["config_b64"] == nil {
+		t.Fatalf("stick.create brings no medium: %v", res)
+	}
 	stick := res["stick_id"].(string)
 
 	// The MeshCentral agent for the technicians' sticks.
@@ -75,7 +78,14 @@ func TestTechnicianStick(t *testing.T) {
 	}
 
 	// The stick's config is signed; the stick checks it with the public key.
-	res, err = run(false, "stick.media", map[string]any{"stick_id": stick})
+	// Writing it again needs a technician's second factor.
+	if _, err := run(false, "stick.media", map[string]any{"stick_id": stick}); err == nil {
+		t.Fatal("technician stick written without confirmation")
+	}
+	if _, err := run(true, "stick.media", map[string]any{"stick_id": stick, "confirm_token": ids.token(confirmNonce("backup.stick.media", stick), staff)}); err == nil {
+		t.Fatal("technician stick written from the Workspace app")
+	}
+	res, err = run(false, "stick.media", map[string]any{"stick_id": stick, "confirm_token": ids.token(confirmNonce("backup.stick.media", stick), staff)})
 	if err != nil {
 		t.Fatalf("stick.media: %v", err)
 	}

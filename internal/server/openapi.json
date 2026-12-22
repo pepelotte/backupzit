@@ -2738,63 +2738,6 @@
         ]
       }
     },
-    "/api/v1/stick-claims": {
-      "post": {
-        "description": "Role: backup operator (agents). The medium, encrypted with a key derived from a claim code, under a hash of the code (id). The Windows stick creator fetches it once at /api/agent/stick-claim. Valid for at most 24 hours.",
-        "operationId": "createStickClaim",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "blob": {
-                    "format": "byte",
-                    "type": "string"
-                  },
-                  "expires_at": {
-                    "format": "date-time",
-                    "type": "string"
-                  },
-                  "id": {
-                    "description": "64 hex characters",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "blob",
-                  "expires_at"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Stored"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          }
-        },
-        "summary": "Leave a restore stick's medium for the stick creator",
-        "tags": [
-          "agents"
-        ]
-      }
-    },
     "/api/v1/storage": {
       "get": {
         "description": "Role: viewer.",

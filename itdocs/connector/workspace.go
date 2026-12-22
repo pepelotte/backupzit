@@ -28,7 +28,7 @@ type workspaceSource struct {
 
 // workspaceActions are the only actions accepted from the Workspace app.
 var workspaceActions = map[string]bool{"key.show": true,
-	"stick.create": true, "stick.revoke": true, "stick.extend": true, "stick.claim_code": true,
+	"stick.create": true, "stick.revoke": true, "stick.extend": true,
 	"restore.check_source": true, "restore.estimate": true, "restore.start": true, "restore.cancel": true, "restore.power": true,
 	"vm.network": true, "vm.power": true, "vm.delete": true, "vm.rdp": true,
 	"tests.settings": true, "tests.run_now": true, "gateway.register": true, "gateway.remove": true}
