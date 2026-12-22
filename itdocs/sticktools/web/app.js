@@ -107,9 +107,6 @@ function frame(title, body, foot) {
   return [
     h('div', {class: 'top'},
       h('div', {class: 'brand'},
-        // every page but the overview: back one step, and straight to the overview
-        S.view !== 'home' ? h('button', {class: 'btn backbtn', title: 'Zurück (Esc)', onclick: back}, '‹ Zurück') : null,
-        S.view !== 'home' && stack.length > 1 ? h('button', {class: 'btn backbtn', title: 'Zur Übersicht', onclick: () => { stack.length = 0; back(); }}, '⌂ Übersicht') : null,
         h('span', {}, h('b', {}, 'IT'), ' DOCS'), h('span', {class: 'sub'}, title), tech ? h('span', {class: 'badge tech'}, 'TECHNIKER-STICK') : null),
       h('div', {id: 'chip'}, statusChip())),
     h('div', {class: 'main'}, blViews.includes(S.view) ? blBox() : null, body),
