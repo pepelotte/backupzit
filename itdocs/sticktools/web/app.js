@@ -86,7 +86,7 @@ function statusChip() {
   const n = st.network || {};
   if (st.agent_state === 'connected') return h('span', {class: 'chip on'}, '● Verbunden · Kennwort ' + (st.pairing_code || ''));
   if (!n.ip) return h('span', {class: 'chip off'}, '● Offline · ohne Netzwerk');
-  return h('span', {class: 'chip off'}, '● Verbindung wird aufgebaut …');
+  return h('span', {class: 'chip off', style: 'cursor:pointer', title: 'Netzwerk und Verbindungstest', onclick: () => { if (S.view !== 'net') go('net'); }}, st.agent_state === 'no_network' ? '● Kein Kontakt zum Server · prüfen' : '● Verbindung wird aufgebaut …');
 }
 // Windows tools need a readable Windows: locked BitLocker partitions are
 // shown above them with "Entsperren" (recovery key).
@@ -265,6 +265,11 @@ views.net = (a) => {
     h('div', {class: 'card'}, h('div', {class: 'row between'}, h('strong', {style: 'font-size:18px'}, 'Aktuelle Verbindung'),
       h('span', {class: n.ip ? 'ok' : 'warn'}, n.ip ? `${({cable: 'Kabel', wifi: 'WLAN', mobile: 'Mobilfunk'})[n.kind] || n.kind} · ${n.ip} (${n.interface})` : (n.nics ? 'keine Verbindung' : 'keine Netzwerkkarte gefunden'))),
       h('span', {class: 'mute small'}, 'Ein Netzwerkkabel oder ein USB-Netzwerkadapter genügt, ohne Neustart.')),
+    h('div', {class: 'card'}, h('div', {class: 'row between'},
+      h('div', {}, h('strong', {style: 'font-size:18px'}, 'Verbindung zum Backup-Server'),
+        h('div', {class: st.agent_state === 'connected' ? 'ok small' : 'warn small'}, ({connected: 'verbunden', connecting: 'wird aufgebaut', no_network: 'klappt noch nicht, wird alle 5 Sekunden neu versucht', refused: 'abgelehnt', starting: 'startet'})[st.agent_state] || st.agent_state || '–'),
+        st.agent_detail && st.agent_state !== 'connected' ? h('div', {class: 'mute small', style: 'font-family:monospace;word-break:break-all'}, 'Letzter Fehler: ' + st.agent_detail) : null),
+      h('button', {class: 'btn pri', style: 'flex-shrink:0', onclick: () => diagDlg()}, 'Verbindung prüfen'))),
     h('div', {class: 'grid2', style: 'flex:1;min-height:0'},
       h('div', {class: 'card', style: 'min-height:0'}, h('div', {class: 'row between'}, h('strong', {}, 'WLAN'), h('button', {class: 'btn', onclick: loadWifi}, 'Neu suchen')), wifiBox),
       h('div', {class: 'card'}, h('strong', {}, 'Feste IP-Adresse (Kabel)'),
@@ -276,6 +281,25 @@ views.net = (a) => {
           try { const r = await api('net/firmware', {}); toast(r.found ? 'Treiber (Firmware) geladen' : 'Keine Firmware gefunden: Ordner „firmware“ auf einem USB-Stick'); } catch (e) { toast(e.message, true); }
         }}, 'Treiber vom USB-Stick laden'))))]);
 };
+// Connection test with protocol (sticktools netdiag.go).
+async function diagDlg() {
+  const body = h('div', {style: 'display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow:auto'}, h('div', {class: 'mute'}, 'Wird geprüft … (bis 30 Sekunden)'));
+  modal(h('h2', {}, 'Verbindung prüfen'), body, h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Schließen')));
+  let r;
+  try { r = await api('net/diag'); } catch (e) { put(body, h('div', {class: 'badt'}, e.message)); return; }
+  const text = [...r.steps.map((x) => `${x.ok ? 'OK ' : 'FEHLER'} ${x.name}: ${x.text}${x.advice && !x.ok ? ' → ' + x.advice : ''}`), '', '--- Agent ---', ...r.agent_log].join('\n');
+  put(body, ...r.steps.map((x) => h('div', {class: 'card', style: 'padding:10px 14px;gap:4px'},
+      h('div', {class: 'row between'}, h('strong', {}, x.name), h('span', {class: x.ok ? 'ok' : 'badt'}, x.ok ? '✓ in Ordnung' : '✗ Problem')),
+      h('div', {class: 'small', style: 'word-break:break-all'}, x.text), !x.ok && x.advice ? h('div', {class: 'warn small'}, x.advice) : null)),
+    h('details', {}, h('summary', {class: 'small mute', style: 'cursor:pointer'}, 'Protokoll des Agenten (' + r.agent_log.length + ' Zeilen)'),
+      h('div', {style: 'font-family:monospace;font-size:12px;white-space:pre-wrap;margin-top:6px'}, r.agent_log.join('\n') || 'keine Zeilen')),
+    h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: async () => {
+      const vols = (await api('fs/volumes')).filter((v) => !v.locked && !v.windows);
+      if (!vols.length) { toast('Bitte einen USB-Stick einstecken', true); return; }
+      const v = vols[0];
+      try { const name = `Verbindungstest ${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`; await api('fs/savefile', {Vol: v.id, Name: name, Text: text}); toast('Gespeichert auf ' + v.name + ': ' + name); } catch (e) { toast(e.message, true); }
+    }}, 'Protokoll auf USB-Stick speichern')));
+}
 function wifiDlg(w) {
   const pw = h('input', {type: 'password', placeholder: 'WLAN-Kennwort', style: 'width:100%'});
   modal(h('h2', {}, 'WLAN „' + w.ssid + '“'), w.secure ? pw : h('div', {class: 'soft'}, 'Offenes WLAN ohne Kennwort.'),

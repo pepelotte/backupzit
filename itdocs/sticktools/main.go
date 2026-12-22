@@ -170,6 +170,9 @@ func (s *server) route(r *http.Request) (any, error) {
 		}
 		return map[string]any{}, nil
 
+	case p == "net/diag" && get:
+		return netDiag(ctx), nil
+
 	case p == "bitlocker" && get:
 		return bitlockerVols(ctx), nil
 
