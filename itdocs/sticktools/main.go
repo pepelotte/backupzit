@@ -170,6 +170,12 @@ func (s *server) route(r *http.Request) (any, error) {
 		}
 		return map[string]any{}, nil
 
+	case p == "bitlocker" && get:
+		return bitlockerVols(ctx), nil
+
+	case p == "bootlog" && get:
+		return bootLog(ctx, q.Get("all") == "1"), nil
+
 	case p == "maintenance/end" && post:
 		_ = os.WriteFile(maintEndedPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o644)
 		_ = exec.Command("systemctl", "stop", "itdocs-mesh.service", "meshagent.service").Run()
@@ -365,7 +371,7 @@ func (s *server) route(r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, sum, warn, err := planPartitions(ctx, req)
+		_, sum, warn, err := planPartitions(ctx, &req)
 		if err != nil {
 			return map[string]any{"ok": false, "error": err.Error()}, nil
 		}
@@ -434,7 +440,7 @@ func (s *server) route(r *http.Request) (any, error) {
 				ds = append(ds, d)
 			}
 		}
-		return map[string]any{"disks": ds, "images": images(ctx), "searches": searches(ctx)}, nil
+		return map[string]any{"disks": ds, "images": images(ctx), "searches": searches(ctx), "bitlocker": bitlockerVols(ctx)}, nil
 	case p == "rescue/image/check" && post:
 		req, err := body[imageRequest](r)
 		if err != nil {
@@ -586,7 +592,7 @@ func (s *server) startJob(r *http.Request) (any, error) {
 		return j.view(), nil
 	case "partitions":
 		req := b.Parts
-		if _, _, _, err := planPartitions(ctx, req); err != nil {
+		if _, _, _, err := planPartitions(ctx, &req); err != nil {
 			return nil, bad(err.Error())
 		}
 		j := s.jobs.start("partitions", "Partitionen werden geändert", "stick", false, func(ctx context.Context, j *Job) (any, error) {

@@ -380,8 +380,10 @@ func pickDisks(ctx context.Context, r cloneRequest) (*Disk, *Disk, error) {
 		return nil, nil, errors.New("Die Platten haben sich geändert. Bitte neu einlesen")
 	case dst.Stick || src.Stick:
 		return nil, nil, errors.New("Der Restore-Stick selbst kann nicht geklont werden")
-	case src.Path == dst.Path && r.Mode == "whole":
-		return nil, nil, errors.New("Quelle und Ziel sind dieselbe Platte")
+	case src.Path == dst.Path || src.Number == dst.Number:
+		// Decision IT DOCS 22.12.2026: never onto the source disk, also not
+		// a single partition.
+		return nil, nil, errors.New("Das Ziel muss eine andere Platte sein als die Quelle")
 	}
 	return src, dst, nil
 }

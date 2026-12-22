@@ -15,12 +15,21 @@ import (
 // changes are collected on the screen and run here in their order.
 
 type partOp struct {
-	Op        string `json:"op"` // resize | delete | create | format | label
+	Op        string `json:"op"` // resize | delete | create | format | label | layout
 	Partition int    `json:"partition"`
 	Offset    uint64 `json:"offset_bytes"`
 	Size      uint64 `json:"size_bytes"`
 	FS        string `json:"fs"`
 	Label     string `json:"label"`
+	// layout: where the partitions shall be in the end; the stick works out
+	// the order of the moves (layoutOps) and turns it into resize steps.
+	Layout []layoutEntry `json:"layout,omitempty"`
+}
+
+type layoutEntry struct {
+	Partition int    `json:"partition"`
+	Offset    uint64 `json:"offset_bytes"`
+	Size      uint64 `json:"size_bytes"`
 }
 
 type partRequest struct {
@@ -48,7 +57,8 @@ func validLabel(fs, l string) error {
 }
 
 // planPartitions checks the changes against the disk and describes them.
-func planPartitions(ctx context.Context, r partRequest) (*Disk, []string, []string, error) {
+// A layout op is replaced in r.Ops by the resize steps it stands for.
+func planPartitions(ctx context.Context, r *partRequest) (*Disk, []string, []string, error) {
 	disks, err := inventory(ctx, true)
 	if err != nil {
 		return nil, nil, nil, err
@@ -84,8 +94,11 @@ func planPartitions(ctx context.Context, r partRequest) (*Disk, []string, []stri
 	}
 	limit := floorMiB(d.Size - gptReserve)
 	fits := func(self *seg, off, size uint64) error {
-		if off%mib != 0 || size%mib != 0 {
-			return errors.New("Start und Größe müssen auf 1 MiB ausgerichtet sein")
+		if (self == nil || off != self.offset) && off%mib != 0 {
+			return errors.New("Der Start muss auf 1 MiB ausgerichtet sein")
+		}
+		if (self == nil || size != self.size) && size%mib != 0 {
+			return errors.New("Die Größe muss ein Vielfaches von 1 MiB sein")
 		}
 		if off < mib || off+size > limit || size < mib {
 			return errors.New("Außerhalb der Platte")
@@ -99,7 +112,20 @@ func planPartitions(ctx context.Context, r partRequest) (*Disk, []string, []stri
 	}
 	var summary, warnings []string
 	nextNew := 1000
-	for _, o := range r.Ops {
+	ops := append([]partOp(nil), r.Ops...)
+	var done []partOp
+	for i := 0; i < len(ops); i++ {
+		o := ops[i]
+		if o.Op == "layout" {
+			steps, err := layoutOps(segs, o.Layout, limit)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			ops = append(ops[:i], append(steps, ops[i+1:]...)...)
+			i--
+			continue
+		}
+		done = append(done, o)
 		switch o.Op {
 		case "delete":
 			s := find(o.Partition)
@@ -178,8 +204,10 @@ func planPartitions(ctx context.Context, r partRequest) (*Disk, []string, []stri
 			}
 			var parts []string
 			if o.Offset != s.offset {
-				parts = append(parts, "verschieben")
-				warnings = append(warnings, fmt.Sprintf("%s wird verschoben: dabei darf der Strom nicht ausfallen", partName(s.p)))
+				parts = append(parts, "verschieben nach "+gb(o.Offset, d.Size))
+				if w := fmt.Sprintf("%s wird verschoben: dabei darf der Strom nicht ausfallen", partName(s.p)); !contains(warnings, w) {
+					warnings = append(warnings, w)
+				}
 			}
 			if o.Size != s.size {
 				parts = append(parts, fmt.Sprintf("Größe %s → %s", gb(s.size, s.size), gb(o.Size, o.Size)))
@@ -193,11 +221,137 @@ func planPartitions(ctx context.Context, r partRequest) (*Disk, []string, []stri
 			return nil, nil, nil, fmt.Errorf("unbekannte Änderung %q", o.Op)
 		}
 	}
+	r.Ops = done
 	return d, summary, warnings, nil
 }
 
+// layoutOps orders the moves to reach a layout: first every shrink in place,
+// then each move whose target is free; when the partitions block each other
+// (a swap), one of them goes to a free area first.
+func layoutOps(segs []*seg, want []layoutEntry, limit uint64) ([]partOp, error) {
+	type cur struct{ off, size uint64 }
+	pos := map[int]*cur{}
+	for _, s := range segs {
+		pos[s.num] = &cur{s.offset, s.size}
+	}
+	target := map[int]layoutEntry{}
+	for _, e := range want {
+		c, ok := pos[e.Partition]
+		if !ok {
+			return nil, fmt.Errorf("Partition %d gibt es nicht", e.Partition)
+		}
+		if e.Size == 0 {
+			return nil, fmt.Errorf("Partition %d: Größe fehlt", e.Partition)
+		}
+		if e.Offset != c.off || e.Size != c.size {
+			target[e.Partition] = e
+		}
+	}
+	// The end state must fit together.
+	final := map[int]cur{}
+	for n, c := range pos {
+		final[n] = *c
+		if t, ok := target[n]; ok {
+			final[n] = cur{t.Offset, t.Size}
+		}
+	}
+	for a, x := range final {
+		if x.off < mib || x.off+x.size > limit {
+			return nil, fmt.Errorf("Partition %d liegt außerhalb der Platte", a)
+		}
+		for b, y := range final {
+			if a < b && x.off < y.off+y.size && y.off < x.off+x.size {
+				return nil, fmt.Errorf("Partition %d und %d überschneiden sich", a, b)
+			}
+		}
+	}
+	overlapsOthers := func(self int, off, size uint64) bool {
+		for n, c := range pos {
+			if n != self && off < c.off+c.size && c.off < off+size {
+				return true
+			}
+		}
+		return false
+	}
+	var ops []partOp
+	nums := make([]int, 0, len(target))
+	for n := range target {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	for _, n := range nums {
+		if t, c := target[n], pos[n]; t.Size < c.size {
+			ops = append(ops, partOp{Op: "resize", Partition: n, Offset: c.off, Size: t.Size})
+			c.size = t.Size
+		}
+	}
+	pending := nums
+	for guard := 0; len(pending) > 0; guard++ {
+		if guard > 4*len(nums)+4 {
+			return nil, errors.New("Für diese Anordnung fehlt freier Platz. Bitte zuerst eine Partition verkleinern")
+		}
+		var rest []int
+		moved := false
+		for _, n := range pending {
+			t := target[n]
+			if overlapsOthers(n, t.Offset, t.Size) {
+				rest = append(rest, n)
+				continue
+			}
+			if pos[n].off != t.Offset || pos[n].size != t.Size {
+				ops = append(ops, partOp{Op: "resize", Partition: n, Offset: t.Offset, Size: t.Size})
+			}
+			*pos[n] = cur{t.Offset, t.Size}
+			moved = true
+		}
+		pending = rest
+		if moved || len(pending) == 0 {
+			continue
+		}
+		// Blocked: park the smallest waiting partition in a free area.
+		sort.Slice(pending, func(a, b int) bool { return pos[pending[a]].size < pos[pending[b]].size })
+		parked := false
+		for _, n := range pending {
+			c := pos[n]
+			if off, ok := freeArea(pos, n, c.size, limit, func(n int) (uint64, uint64) { return pos[n].off, pos[n].size }); ok {
+				ops = append(ops, partOp{Op: "resize", Partition: n, Offset: off, Size: c.size})
+				c.off = off
+				parked = true
+				break
+			}
+		}
+		if !parked {
+			return nil, errors.New("Für diese Anordnung fehlt freier Platz zum Zwischenlagern. Bitte zuerst eine Partition verkleinern")
+		}
+	}
+	return ops, nil
+}
+
+// freeArea finds a MiB-aligned place for size bytes that touches no other
+// partition and not the partition's own place.
+func freeArea[T any](pos map[int]T, self int, size, limit uint64, at func(int) (uint64, uint64)) (uint64, bool) {
+	type iv struct{ off, end uint64 }
+	var used []iv
+	for n := range pos {
+		o, s := at(n)
+		used = append(used, iv{o, o + s})
+	}
+	sort.Slice(used, func(a, b int) bool { return used[a].off < used[b].off })
+	start := uint64(mib)
+	for _, u := range append(used, iv{limit, limit}) {
+		a := (start + mib - 1) / mib * mib
+		if u.off > a && u.off-a >= size {
+			return a, true
+		}
+		if u.end > start {
+			start = u.end
+		}
+	}
+	return 0, false
+}
+
 func runPartitions(ctx context.Context, j *Job, r partRequest) (any, error) {
-	d, summary, _, err := planPartitions(ctx, r)
+	d, summary, _, err := planPartitions(ctx, &r)
 	if err != nil {
 		return nil, err
 	}

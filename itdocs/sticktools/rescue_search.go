@@ -81,7 +81,7 @@ func searches(ctx context.Context) []*searchMeta {
 			dirs[filepath.Dir(f)] = true
 		}
 	}
-	var out []*searchMeta
+	out := []*searchMeta{}
 	for d := range dirs {
 		if m := loadSearch(d); m != nil {
 			out = append(out, m)
@@ -148,7 +148,7 @@ func runSearch(ctx context.Context, j *Job, r searchRequest) (any, error) {
 	}
 	if r.Mode == "deep" {
 		disks, _ := inventory(ctx, false)
-		if o.Disk != nil && volOnDisk(disks, r.TargetVol, o.Disk) {
+		if (o.Disk != nil && volOnDisk(disks, r.TargetVol, o.Disk)) || (r.Source.BitLocker != "" && blOnDisk(disks, r.TargetVol, r.Source.BitLocker)) {
 			return nil, errors.New("Der Arbeitsordner kann nicht auf der Platte liegen, die durchsucht wird")
 		}
 		if err := makeWritable(ctx, r.TargetVol, false); err != nil {
@@ -847,7 +847,7 @@ func (idx *rIndex) list(q listQuery) map[string]any {
 			folders[strings.SplitN(rest, "/", 2)[0]]++
 		}
 	}
-	var fl []map[string]any
+	fl := []map[string]any{}
 	for n, c := range folders {
 		fl = append(fl, map[string]any{"name": n, "count": c})
 	}
@@ -942,7 +942,7 @@ func runRescueCopy(ctx context.Context, j *Job, r rescueCopyRequest) (any, error
 		return nil, err
 	}
 	disks, _ := inventory(ctx, false)
-	if o.Disk != nil && volOnDisk(disks, r.TargetVol, o.Disk) {
+	if (o.Disk != nil && volOnDisk(disks, r.TargetVol, o.Disk)) || (m.Source.BitLocker != "" && blOnDisk(disks, r.TargetVol, m.Source.BitLocker)) {
 		return nil, errors.New("Gerettete Dateien können nicht auf die Platte, von der gerettet wird")
 	}
 	if err := makeWritable(ctx, r.TargetVol, false); err != nil {

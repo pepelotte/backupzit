@@ -20,6 +20,7 @@ function opt(title, text, note, onclick, opts) {
   note ? h('span', {class: opts.on ? 'warn' : 'mute', style: 'font-weight:600;font-size:14px'}, note) : null);
 }
 function srcLabel(src, srcs) {
+  if (src.bitlocker) { const b = (srcs.bitlocker || []).find((x) => x.dev === src.bitlocker); return b ? `BitLocker entsperrt · Platte ${b.disk} · Partition ${b.partition}` : 'BitLocker-Partition'; }
   if (src.image) { const im = (srcs.images || []).find((x) => x.id === src.image); return im ? `Abbild von ${im.source_model} · SN ${im.source_serial || '–'}` : 'Abbild'; }
   const d = (srcs.disks || []).find((x) => x.number === src.disk);
   return d ? diskTitle(d) : 'Platte ' + src.disk;
@@ -51,6 +52,7 @@ views.rescue = (a) => {
     if (!st.src && srcs.disks.length) st.src = {disk: (srcs.disks.find((d) => healthBad(d)) || srcs.disks[0]).number};
     const disk = st.src && st.src.disk != null ? srcs.disks.find((d) => d.number === st.src.disk) : null;
     const image = st.src && st.src.image ? srcs.images.find((x) => x.id === st.src.image) : null;
+    const bl = st.src && st.src.bitlocker ? (srcs.bitlocker || []).find((x) => x.dev === st.src.bitlocker && x.state === 'unlocked') : null;
     const part = disk && st.part != null ? disk.partitions.find((p) => p.number === st.part) : null;
     const source = () => {
       const s = disk ? {disk: disk.number, serial: disk.serial} : {image: image.id};
@@ -71,7 +73,28 @@ views.rescue = (a) => {
         h('div', {class: 'grow'}, h('strong', {}, `Abbild von ${im.source_model}`), h('div', {class: 'mute small'}, `SN ${im.source_serial || '–'} · ${gb(im.size_bytes)} · ${im.finished ? 'fertig' : 'unterbrochen'}${im.bad_bytes ? ' · nicht lesbar ' + gb(im.bad_bytes, im.size_bytes) : ''}`)))),
       srcs.searches.length ? h('div', {class: 'sect', style: 'margin:6px 0 0'}, 'Frühere Suchen') : null,
       ...srcs.searches.map((s) => h('button', {class: 'item', onclick: () => go('rexplorer', {search: s.id})},
-        h('div', {class: 'grow'}, h('strong', {}, (s.mode === 'deep' ? 'Tiefensuche' : 'Gelöschte Dateien') + ' · ' + dt(s.created_at)), h('div', {class: 'mute small ell'}, s.source_label)), h('span', {class: 'mute small', style: 'white-space:nowrap'}, 'ansehen ›'))));
+        h('div', {class: 'grow'}, h('strong', {}, (s.mode === 'deep' ? 'Tiefensuche' : 'Gelöschte Dateien') + ' · ' + dt(s.created_at)), h('div', {class: 'mute small ell'}, s.source_label)), h('span', {class: 'mute small', style: 'white-space:nowrap'}, 'ansehen ›'))),
+      (srcs.bitlocker || []).length ? h('div', {class: 'sect', style: 'margin:6px 0 0'}, 'Mit BitLocker verschlüsselt') : null,
+      ...(srcs.bitlocker || []).map((b) => h('button', {class: 'item' + (bl && b.dev === bl.dev ? ' sel' : ''), onclick: () => {
+        if (b.state === 'locked') { unlockDlg({id: b.dev, name: `Platte ${b.disk} · Partition ${b.partition}`}, () => { st.src = {bitlocker: b.dev}; st.loaded = false; render(); }); return; }
+        st.src = {bitlocker: b.dev}; st.part = null; render();
+      }}, h('div', {class: 'grow'}, h('strong', {}, `Platte ${b.disk} · Partition ${b.partition}` + (b.windows ? ' · ' + b.windows : '')), h('div', {class: 'mute small'}, gb(b.size_bytes) + ' · ' + (b.state === 'locked' ? 'gesperrt' : 'entsperrt (nur lesen)'))),
+        h('span', {class: 'chip ' + (b.state === 'locked' ? 'badc' : 'on'), style: 'padding:4px 10px;font-size:12px'}, b.state === 'locked' ? 'Entsperren' : 'offen'))));
+    if (bl) {
+      const blSrc = () => ({bitlocker: bl.dev});
+      put(box, steps(0, RS), h('div', {class: 'row', style: 'flex:1;min-height:0;align-items:stretch'}, list, h('div', {class: 'card grow', style: 'gap:12px;overflow:auto'},
+        h('strong', {style: 'font-size:18px'}, `BitLocker entsperrt · Platte ${bl.disk} · Partition ${bl.partition}`),
+        h('div', {class: 'mute small'}, `${gb(bl.size_bytes)}${bl.windows ? ' · ' + bl.windows : ''} · gesucht wird im entschlüsselten Inhalt, nur lesend`),
+        h('div', {class: 'grid2'},
+          opt('1 · Vorhandene Dateien kopieren', 'Im Explorer öffnen, Ordner auswählen und kopieren.', null, () => go('files')),
+          opt('3 · Gelöschte Dateien suchen', 'Sucht im Dateiverzeichnis nach gelöschten Einträgen. Minuten.', null, async () => {
+            try { const j = await api('jobs', {tool: 'rescue_search', rescue: {source: blSrc(), mode: 'deleted'}}); go('rsearch', {id: j.job_id}); } catch (e) { toast(e.message, true); }
+          }),
+          opt('4 · Tiefensuche', 'Liest jeden Sektor des entschlüsselten Inhalts. Stunden. Braucht einen Arbeitsordner auf einer anderen Platte.', null, () => workDlg(bl.disk, null, async (vol) => {
+            try { const j = await api('jobs', {tool: 'rescue_search', rescue: {source: blSrc(), mode: 'deep', target_vol: vol}}); go('rsearch', {id: j.job_id}); } catch (e) { toast(e.message, true); }
+          }))))));
+      return;
+    }
     if (!disk && !image) { put(box, steps(0, RS), h('div', {class: 'row', style: 'flex:1;min-height:0;align-items:stretch'}, list, h('div', {class: 'card grow'}, h('div', {class: 'mute'}, 'Keine Platte gefunden.')))); return; }
     const raw = part && !part.readable;
     const anyReadable = disk && disk.partitions.some((p) => p.readable);
@@ -81,6 +104,8 @@ views.rescue = (a) => {
       disk && disk.health ? h('span', {class: 'chip ' + healthCls[disk.health.state], style: 'font-size:15px;padding:6px 12px'}, 'Zustand: ' + healthText[disk.health.state]) : null),
       disk ? diskBar(disk, (p) => p.number === st.part, (p) => { st.part = st.part === p.number ? null : p.number; render(); }) : null,
       disk ? h('div', {class: 'mute small'}, part ? 'Partition gewählt. Noch einmal anklicken = ganze Platte.' : 'Ganze Platte gewählt. Eine Partition anklicken, um nur dort zu suchen.') : null,
+      part && part.bitlocker === 'locked' ? h('div', {class: 'banner warn'}, h('span', {}, 'Diese Partition ist mit BitLocker verschlüsselt. Zum Retten erst mit dem Wiederherstellungsschlüssel entsperren.'),
+        h('button', {class: 'btn pri', style: 'flex-shrink:0', onclick: () => unlockDlg({id: part.path.replace('/dev/', ''), name: partName(part)}, () => { st.src = {bitlocker: part.path.replace('/dev/', '')}; st.loaded = false; render(); })}, 'Entsperren')) : null,
       healthBad(disk) ? h('div', {class: 'banner warn'}, h('span', {}, 'Die Platte hat defekte Bereiche. Erst ein Abbild auf eine gesunde Platte ziehen, dann alles im Abbild machen. Die alte Platte wird danach nicht mehr belastet.'),
         h('button', {class: 'btn pri', style: 'flex-shrink:0', onclick: () => go('rimage', {disk: disk.number})}, 'Abbild jetzt ziehen')) : null,
       h('div', {class: 'grid2'},

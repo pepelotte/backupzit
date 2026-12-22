@@ -88,6 +88,13 @@ MED=$WORK/medium && mkdir -p "$MED/casper" "$MED/EFI/BOOT" "$MED/EFI/ubuntu"
 # The boot menu finds the stick by this file: the management agent renames
 # the partition to the stick's label (RESTORE-<n>).
 echo "$VERSION" > "$MED/.itdocs-restore-stick"
+# casper's desktop steps do not apply to the stick (packages left out) and
+# only print errors while starting.
+for f in 22desktop_settings 30accessibility 31disable_update_notifier 33enable_apport_crashes 34disable_kde_services \
+    37disable_screensaver_lubuntu 40install_driver_updates 41apt_cdrom 44pk_allow_ubuntu 45jackd2 52gnome_initial_setup \
+    53disable_unattended_upgrades 57pollinate 59disable_mozc_autosetup 60_create_intaller_logdir 61desktop_canary_tweaks; do
+    rm -f "$ROOT/usr/share/initramfs-tools/scripts/casper-bottom/$f"
+done
 KVER=$(find "$ROOT/lib/modules" -mindepth 1 -maxdepth 1 -printf "%f\n" | sort -V | tail -1)
 chroot "$ROOT" update-initramfs -c -k "$KVER" >/dev/null 2>&1 || chroot "$ROOT" update-initramfs -u -k "$KVER"
 cp "$ROOT/boot/vmlinuz-$KVER" "$MED/casper/vmlinuz"
@@ -132,7 +139,7 @@ menuentry "IT DOCS Restore-Stick" --id itdocs {
         set itdocs_next=
         save_env --file $envfile itdocs_next
     fi
-    linux /casper/vmlinuz boot=casper quiet splash noprompt fsck.mode=skip ---
+    linux /casper/vmlinuz boot=casper nopersistent quiet loglevel=3 splash noprompt fsck.mode=skip ---
     initrd /casper/initrd
 }
 menuentry "Windows-Setup vom Stick" --id winsetup {
@@ -159,6 +166,8 @@ P1=$(( 2048 * 512 )); P2=$(( (2048 + SIZE_MB * 2048) * 512 ))
 mkfs.vfat -F 32 -n RESTORE --offset 2048 "$OUT" $(( SIZE_MB * 1024 )) >/dev/null
 mkfs.vfat -F 16 -n RCONFIG --offset $(( 2048 + SIZE_MB * 2048 )) "$OUT" $(( 16 * 1024 )) >/dev/null
 export MTOOLS_SKIP_CHECK=1
+# nopersistent: casper must not add a partition "writable" on the stick (it
+# does on sticks with free space, which would take the place of WINSETUP).
 # The glob skips dot files: the marker is copied by name. The management
 # agent and the boot menu both look for it.
 mcopy -s -i "$OUT@@$P1" "$MED"/* "$MED/.itdocs-restore-stick" ::/

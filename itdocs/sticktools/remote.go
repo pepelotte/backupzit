@@ -345,7 +345,7 @@ func (s *server) translate(ctx context.Context, p appPlan, req remoteRequest) (*
 			return nil, err
 		}
 		pr := partRequest{Disk: d.Number, Serial: d.Serial, Ops: p.Ops}
-		_, sum, warn, err := planPartitions(ctx, pr)
+		_, sum, warn, err := planPartitions(ctx, &pr)
 		if err != nil {
 			return nil, err
 		}
@@ -761,7 +761,7 @@ func rescueListForApp(ctx context.Context, r rescueListRequest) (any, error) {
 	}
 	folders := []map[string]any{}
 	path := []map[string]any{}
-	var files []*rFile
+	files := []*rFile{}
 	switch {
 	case q.Q != "":
 		files, _ = idx.list(q)["files"].([]*rFile)
@@ -850,8 +850,14 @@ func (s *server) remoteState(ctx context.Context) map[string]any {
 		var health any
 		if d.Health != nil {
 			h := d.Health
+			// life_left_percent: what the apps show (remaining life, 100 = new)
+			var left *int
+			if h.WearPercent != nil {
+				v := max(0, 100-*h.WearPercent)
+				left = &v
+			}
 			health = map[string]any{"state": h.State, "temperature_c": h.Temperature, "power_on_hours": h.PowerOnHours,
-				"wear_percent": h.WearPercent, "reallocated": h.Reallocated, "pending": h.Pending, "checked_at": nullable(h.CheckedAt)}
+				"wear_percent": h.WearPercent, "life_left_percent": left, "reallocated": h.Reallocated, "pending": h.Pending, "checked_at": nullable(h.CheckedAt)}
 		}
 		ds = append(ds, map[string]any{"number": d.Number, "model": d.Model, "serial": d.Serial, "bus": d.Bus, "rotational": d.Rotational,
 			"size_bytes": d.Size, "style": d.Style, "removable": d.Removable, "health": health, "partitions": parts})

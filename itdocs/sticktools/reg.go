@@ -29,7 +29,7 @@ func hives(vol string) ([]hive, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []hive
+	out := []hive{}
 	for _, h := range []struct{ id, name string }{{"SYSTEM", "SYSTEM"}, {"SOFTWARE", "SOFTWARE"}, {"SAM", "SAM (nur lesen)"}, {"DEFAULT", "DEFAULT"}} {
 		if p := ciPath(root, "Windows/System32/config/"+h.id); p != "" {
 			out = append(out, hive{ID: h.id, Name: h.name, ReadOnly: h.id == "SAM", path: p})
@@ -105,8 +105,8 @@ func readKey(ctx context.Context, vol, hiveID, path string) ([]string, []regValu
 	if err != nil && len(out) == 0 {
 		return nil, nil, errors.New("Schlüssel nicht gefunden")
 	}
-	var keys []string
-	var vals []regValue
+	keys := []string{}
+	vals := []regValue{}
 	for _, l := range strings.Split(string(out), "\n") {
 		if l == "" {
 			continue

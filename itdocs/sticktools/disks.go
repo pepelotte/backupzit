@@ -129,7 +129,7 @@ func inventory(ctx context.Context, fresh bool) ([]*Disk, error) {
 		return nil, err
 	}
 	stickDisk := findStickDisk(l.Blockdevices)
-	var disks []*Disk
+	disks := []*Disk{}
 	for _, d := range l.Blockdevices {
 		if (d.Type != "disk" && !(testLoops && d.Type == "loop" && len(d.Children) > 0)) || d.Size == 0 || strings.HasPrefix(d.Name, "zram") || strings.HasPrefix(d.Name, "nbd") || strings.HasSuffix(d.Name, "rpmb") || (strings.HasPrefix(d.Name, "mmcblk") && strings.Contains(d.Name, "boot")) {
 			continue
@@ -450,7 +450,7 @@ func fakeInventory(ctx context.Context, file string) ([]*Disk, error) {
 	if err != nil {
 		return nil, err
 	}
-	var disks []*Disk
+	disks := []*Disk{}
 	if err := json.Unmarshal(b, &disks); err != nil {
 		return nil, err
 	}

@@ -105,3 +105,37 @@ views.winsetup = (a) => {
   })();
   return frame('Windows installieren', box, 'Enter = Neustart ins Setup · Esc = zurück');
 };
+
+// ---------- start protocol of the stick ----------
+views.bootlog = (a) => {
+  const st = a.st || (a.st = {all: false, src: 'journal'});
+  const box = h('div', {class: 'main', style: 'gap:12px'});
+  (async () => {
+    let r;
+    try { r = await api('bootlog' + (st.all ? '?all=1' : '')); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
+    const text = (st.src === 'casper' ? r.casper : r.journal) || [];
+    const asText = () => ['Kernel ' + r.kernel, 'Start: ' + r.cmdline, 'Dienste: ' + r.services.map((x) => x.unit + '=' + x.state).join(', '),
+      'Fehlgeschlagen: ' + (r.failed_units.join('; ') || 'keine'), '', ...(r.journal || []), '', '--- casper.log ---', ...(r.casper || [])].join('\n');
+    put(box,
+      h('div', {class: 'card'}, h('strong', {}, 'Dienste des Sticks'),
+        h('div', {class: 'row', style: 'flex-wrap:wrap'}, ...r.services.map((x) => h('span', {class: 'chip ' + (x.state === 'active' ? 'on' : 'badc'), style: 'padding:3px 10px;font-size:13px'}, x.unit + ' · ' + (x.state || '?')))),
+        r.failed_units.length ? h('div', {class: 'warn small'}, 'Fehlgeschlagen: ' + r.failed_units.join(' · ')) : h('div', {class: 'mute small'}, 'Kein Dienst fehlgeschlagen.')),
+      h('div', {class: 'row'},
+        h('button', {class: 'btn' + (st.src === 'journal' ? ' pri' : ''), onclick: () => { st.src = 'journal'; render(); }}, 'System'),
+        h('button', {class: 'btn' + (st.src === 'casper' ? ' pri' : ''), onclick: () => { st.src = 'casper'; render(); }}, 'Frühe Startphase'),
+        st.src === 'journal' ? h('button', {class: 'btn', onclick: () => { st.all = !st.all; render(); }}, st.all ? 'Nur Warnungen und Fehler' : 'Alle Zeilen') : null,
+        h('span', {class: 'grow'}),
+        h('button', {class: 'btn', onclick: async () => {
+          const vols = (await api('fs/volumes')).filter((v) => !v.locked && !v.windows);
+          if (!vols.length) { toast('Bitte einen USB-Stick einstecken', true); return; }
+          modal(h('h2', {}, 'Startprotokoll speichern auf …'), h('div', {class: 'list'}, ...vols.map((v) => h('button', {class: 'item', onclick: async () => {
+            closeModal();
+            const name = `Startprotokoll ${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+            try { await api('fs/savefile', {Vol: v.id, Name: name, Text: asText()}); toast('Gespeichert: ' + name); } catch (e) { toast(e.message, true); }
+          }}, h('div', {}, h('strong', {}, v.name), h('div', {class: 'mute small'}, v.disk))))), h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen')));
+        }}, 'Auf USB-Stick speichern')),
+      h('div', {class: 'card scroll', style: 'flex:1;min-height:0;font-family:monospace;font-size:13px;white-space:pre-wrap'},
+        text.length ? text.map((l) => h('div', {class: /error|fail|fehl/i.test(l) ? 'badt' : (/warn/i.test(l) ? 'warn' : '')}, l)) : h('div', {class: 'mute'}, 'Keine Zeilen.')));
+  })();
+  return frame('Startprotokoll', box);
+};

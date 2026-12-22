@@ -62,6 +62,9 @@ addEventListener('resize', fit);
 let S = {state: null, view: 'home', args: {}};
 const stack = [];
 function go(view, args) { stack.push({view: S.view, args: S.args}); S.view = view; S.args = args || {}; render(); }
+// No silent empty pages: any error while drawing shows up as a message.
+window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); toast('Anzeigefehler: ' + ((e.reason && e.reason.message) || e.reason), true); });
+window.addEventListener('error', (e) => { toast('Anzeigefehler: ' + e.message, true); });
 function back() { const p = stack.pop(); if (p) { S.view = p.view; S.args = p.args; } else { S.view = 'home'; S.args = {}; } render(); }
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (modalOpen()) closeModal(); else if (S.view !== 'home') back(); }
@@ -85,6 +88,17 @@ function statusChip() {
   if (!n.ip) return h('span', {class: 'chip off'}, '● Offline · ohne Netzwerk');
   return h('span', {class: 'chip off'}, '● Verbindung wird aufgebaut …');
 }
+// Windows tools need a readable Windows: locked BitLocker partitions are
+// shown above them with "Entsperren" (recovery key).
+const blViews = ['accounts', 'registry', 'uefi', 'drivers', 'attrs'];
+function blBox() {
+  const el = h('div', {style: 'display:flex;flex-direction:column;gap:8px'});
+  api('bitlocker').then((l) => put(el, ...(l || []).map((b) => b.state === 'locked'
+    ? h('div', {class: 'banner warn'}, h('span', {}, `Platte ${b.disk} · Partition ${b.partition} (${gb(b.size_bytes)}) ist mit BitLocker verschlüsselt. Ein Windows darauf ist hier erst nach dem Entsperren sichtbar.`),
+        h('button', {class: 'btn pri', style: 'flex-shrink:0', onclick: () => unlockDlg({id: b.dev, name: `Platte ${b.disk} · Partition ${b.partition}`}, () => render())}, 'Entsperren'))
+    : h('div', {class: 'mute small'}, `BitLocker entsperrt: Platte ${b.disk} · Partition ${b.partition}${b.windows ? ' · ' + b.windows : ''}`)))).catch(() => {});
+  return el;
+}
 function frame(title, body, foot) {
   const st = S.state || {};
   const tech = st.kind === 'technician';
@@ -92,9 +106,13 @@ function frame(title, body, foot) {
     : `${st.label || 'Restore-Stick'}${st.machine ? ' · ' + st.machine : ''}`;
   return [
     h('div', {class: 'top'},
-      h('div', {class: 'brand'}, h('span', {}, h('b', {}, 'IT'), ' DOCS'), h('span', {class: 'sub'}, title), tech ? h('span', {class: 'badge tech'}, 'TECHNIKER-STICK') : null),
+      h('div', {class: 'brand'},
+        // every page but the overview: back one step, and straight to the overview
+        S.view !== 'home' ? h('button', {class: 'btn backbtn', title: 'Zurück (Esc)', onclick: back}, '‹ Zurück') : null,
+        S.view !== 'home' && stack.length > 1 ? h('button', {class: 'btn backbtn', title: 'Zur Übersicht', onclick: () => { stack.length = 0; back(); }}, '⌂ Übersicht') : null,
+        h('span', {}, h('b', {}, 'IT'), ' DOCS'), h('span', {class: 'sub'}, title), tech ? h('span', {class: 'badge tech'}, 'TECHNIKER-STICK') : null),
       h('div', {id: 'chip'}, statusChip())),
-    h('div', {class: 'main'}, body),
+    h('div', {class: 'main'}, blViews.includes(S.view) ? blBox() : null, body),
     h('div', {class: 'foot'}, h('span', {}, foot || 'Maus oder Tastatur · Esc = zurück'), h('span', {}, right))];
 }
 function renderFrame() { const c = document.getElementById('chip'); if (c) c.replaceChildren(statusChip()); }
@@ -291,7 +309,9 @@ views.tools = () => frame('Weitere Werkzeuge', [
     tcard('♥', 'Platten prüfen', 'Zustand, Lebensdauer, Betriebsstunden und Oberflächentest.', () => go('health')),
     tcard('◈', 'Startpartition und Schreibschutz', 'EFI kennzeichnen, „schreibgeschützt“ und „versteckt“ aufheben.', () => go('attrs')),
     tcard('⌫', 'Platte sicher löschen', 'SSD und Festplatte auf dem sicheren Weg, mit Protokoll.', () => go('erase'))),
-  h('div', {class: 'grid3'}, tcard('⇩', 'Dateien retten', 'Partition wiederherstellen, gelöschte Dateien, Tiefensuche.', () => go('rescue')))]);
+  h('div', {class: 'grid3'}, tcard('⇩', 'Dateien retten', 'Partition wiederherstellen, gelöschte Dateien, Tiefensuche.', () => go('rescue'))),
+  h('div', {class: 'sect'}, 'Stick'),
+  h('div', {class: 'grid3'}, tcard('☰', 'Startprotokoll', 'Meldungen beim Start des Sticks, Dienste, Fehler. Zum Weitergeben an IT DOCS.', () => go('bootlog')))]);
 
 // ---------- partition bar (as in the designs) ----------
 const kindColor = {efi: '#33507E', msr: '#3A3F4B', windows: '#B8691A', recovery: '#2D6B46', data: '#5B4A8F', other: '#3A3F4B'};
@@ -426,6 +446,7 @@ views.attrs = (a) => {
       h('div', {class: 'card'}, h('strong', {}, 'Platten in Windows wieder online und beschreibbar'),
         h('div', {class: 'soft small'}, 'Windows merkt sich „offline“ und „schreibgeschützt“ je Platte in seiner Registry (diskpart: attributes disk clear readonly / online disk). Das hebt diese Merkmale für alle Platten auf.'),
         h('label', {class: 'row small'}, h('input', {type: 'checkbox', id: 'san'}), 'Zusätzlich: neue Platten immer online (SAN-Richtlinie „OnlineAll“)'),
+        wins.length ? null : h('div', {class: 'mute small'}, 'Kein lesbares Windows gefunden. Bei BitLocker erst oben entsperren.'),
         h('div', {class: 'row', style: 'justify-content:flex-end'}, ...wins.map((w) => h('button', {class: 'btn pri', onclick: () => startJob({tool: 'disk_flags', vol: w.vol, san_online: document.getElementById('san').checked})}, 'Aufheben für ' + w.name + ' (Platte ' + w.disk + ')')))));
   })();
   return frame('Startpartition und Schreibschutz', box);
@@ -488,7 +509,7 @@ async function showHealth(box, d) {
       h('div', {class: 'grid3'},
         kv('Temperatur', hs.temperature_c != null ? hs.temperature_c + ' °C' : '–', hs.temperature_c > 55 ? 'warn' : ''),
         kv('Betriebsstunden', hs.power_on_hours != null ? hs.power_on_hours.toLocaleString('de-DE') + ' h' : '–'),
-        kv(d.rotational ? 'Neu zugewiesene Sektoren' : 'Lebensdauer verbraucht', d.rotational ? (hs.reallocated != null ? String(hs.reallocated) : '–') : (hs.wear_percent != null ? hs.wear_percent + ' %' : '–'), (d.rotational ? hs.reallocated > 0 : hs.wear_percent >= 90) ? 'warn' : '')),
+        kv(d.rotational ? 'Neu zugewiesene Sektoren' : 'Restlebensdauer', d.rotational ? (hs.reallocated != null ? String(hs.reallocated) : '–') : (hs.wear_percent != null ? Math.max(0, 100 - hs.wear_percent) + ' %' : '–'), (d.rotational ? hs.reallocated > 0 : hs.wear_percent >= 90) ? 'warn' : '')),
       h('div', {class: 'table', style: 'max-height:300px'},
         h('div', {class: 'tr head', style: 'grid-template-columns:50px 2fr .7fr .7fr .7fr 1fr'}, h('span', {}, 'ID'), h('span', {}, 'MERKMAL'), h('span', {}, 'WERT'), h('span', {}, 'SCHLECHTESTER'), h('span', {}, 'GRENZE'), h('span', {}, 'ROHWERT')),
         ...(hs.attributes || []).map((x) => h('div', {class: 'tr', style: 'grid-template-columns:50px 2fr .7fr .7fr .7fr 1fr;cursor:default'},
@@ -554,6 +575,12 @@ views.clone = (a) => {
       mode: st.mode, target_partition: st.tpart || 0, offset_bytes: st.free ? st.free.offset : 0, size_bytes: Math.round((st.size || 0) * GB / MiB) * MiB, new_ids: st.newIDs}; };
     const nav = (ok, label, fn) => h('div', {class: 'row', style: 'justify-content:flex-end;margin-top:auto'},
       h('button', {class: 'btn', onclick: () => { if (st.step) { st.step--; render(); } else back(); }}, 'Zurück'), h('button', {class: 'btn pri', disabled: !ok, onclick: fn}, label));
+    if (disks.length < 2) {
+      put(box, h('div', {class: 'center', style: 'gap:14px'}, h('div', {class: 'big'}, 'Klonen braucht eine zweite Platte'),
+        h('div', {class: 'soft', style: 'max-width:620px;text-align:center'}, 'Geklont wird immer auf eine andere Platte als die Quelle. Bitte die Zielplatte anschließen (intern oder per USB) und neu einlesen.'),
+        h('div', {class: 'row'}, h('button', {class: 'btn', onclick: back}, 'Zurück'), h('button', {class: 'btn pri', onclick: () => { st.loaded = false; render(); }}, 'Neu einlesen'))));
+      return;
+    }
     if (st.step === 0) {
       put(box, steps(0, names),
         h('div', {class: 'row'}, h('button', {class: 'btn' + (st.whole ? ' pri' : ''), onclick: () => { st.whole = true; st.mode = 'whole'; render(); }}, 'Ganze Platte'),
@@ -566,7 +593,7 @@ views.clone = (a) => {
       return;
     }
     if (st.step === 1) {
-      const targets = disks.filter((d) => st.whole ? d.number !== src.number : true);
+      const targets = disks.filter((d) => d.number !== src.number); // never the source disk
       const recheck = async () => { if (!byNum(st.dst)) return; st.check = await api('clone/check', req()).catch((e) => ({ok: false, error: e.message})); render(); };
       const plan = st.check && st.check.ok ? st.check.plan : null;
       const previewDisk = dst && plan && st.mode === 'whole' ? {...dst, partitions: plan.partitions.map((p) => ({...p, kind: (src.partitions.find((x) => x.number === p.number) || {}).kind, windows: (src.partitions.find((x) => x.number === p.number) || {}).windows, number: p.number}))} : dst;
@@ -605,98 +632,7 @@ views.clone = (a) => {
   return frame('Platte klonen', box);
 };
 
-// ---------- partition editor ----------
-views.parts = (a) => {
-  const st = a.st || (a.st = {disk: null, sel: null, selFree: null, ops: [], layout: null, mins: {}});
-  const box = h('div', {class: 'main', style: 'gap:12px'});
-  (async () => {
-    let disks;
-    try { disks = (await api('disks' + (st.layout ? '' : '?fresh=1'))).filter((d) => !d.stick); } catch (e) { put(box, h('div', {class: 'badt'}, e.message)); return; }
-    if (st.disk == null && disks.length) st.disk = disks[0].number;
-    const d = disks.find((x) => x.number === st.disk);
-    if (!d) { put(box, h('div', {class: 'mute'}, 'Keine Platte gefunden')); return; }
-    if (!st.layout) {
-      st.layout = d.partitions.map((p) => ({...p}));
-      api('minsize?disk=' + d.number).then((m) => { st.mins = m; }).catch(() => {});
-    }
-    const view = {...d, partitions: st.layout};
-    const p = st.layout.find((x) => x.number === st.sel);
-    const addOp = (op, apply) => { st.ops.push(op); apply(); st.sel = null; st.selFree = null; render(); };
-    const gbIn = (v) => { const i = h('input', {type: 'number', step: '0.1', style: 'width:150px', value: (v / GB).toFixed(1)}); return i; };
-    const toBytes = (i) => Math.round(Number(i.value) * GB / MiB) * MiB;
-    const resizeDlg = () => {
-      const sorted = [...st.layout].sort((x, y) => x.offset_bytes - y.offset_bytes);
-      const idx = sorted.indexOf(p);
-      const lo = idx > 0 ? sorted[idx - 1].offset_bytes + sorted[idx - 1].size_bytes : MiB;
-      const hi = idx < sorted.length - 1 ? sorted[idx + 1].offset_bytes : Math.floor((d.size_bytes - 2 * MiB) / MiB) * MiB;
-      const before = gbIn(p.offset_bytes - lo), size = gbIn(p.size_bytes);
-      const min = p.isNew ? MiB : (st.mins[p.number] || p.size_bytes);
-      const canResize = p.fs === 'ntfs' || p.isNew;
-      modal(h('h2', {}, partName(p) + ': verschieben und Größe ändern'),
-        h('div', {class: 'soft small'}, `Platz zwischen den Nachbarn: ${gb(hi - lo)}. ` + (canResize ? `Kleinste mögliche Größe: ${gb(min)}.` : 'Bei diesem Dateisystem geht nur Verschieben.')),
-        h('div', {class: 'grid2'}, h('div', {}, h('div', {class: 'small mute'}, 'Freier Platz davor (GB)'), before), h('div', {}, h('div', {class: 'small mute'}, 'Größe (GB)'), canResize ? size : h('div', {class: 'v'}, gb(p.size_bytes)))),
-        h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
-          h('button', {class: 'btn pri', onclick: () => {
-            const off = lo + toBytes(before), sz = canResize ? toBytes(size) : p.size_bytes;
-            if (off < lo || off + sz > hi) { toast('Passt nicht zwischen die Nachbarn', true); return; }
-            if (sz < min) { toast('Kleiner als ' + gb(min) + ' geht nicht', true); return; }
-            closeModal();
-            if (p.isNew) { p.opRef.offset_bytes = off; p.opRef.size_bytes = sz; p.offset_bytes = off; p.size_bytes = sz; st.sel = null; render(); return; }
-            addOp({op: 'resize', partition: p.number, offset_bytes: off, size_bytes: sz}, () => { p.offset_bytes = off; p.size_bytes = sz; p.pending = true; });
-          }}, 'Übernehmen')));
-    };
-    const fsDlg = (title, onok, withSize) => {
-      const fs = h('select', {}, h('option', {value: 'ntfs'}, 'NTFS (Windows)'), h('option', {value: 'exfat'}, 'exFAT (USB, Austausch)'), h('option', {value: 'fat32'}, 'FAT32 (Startpartition, klein)'));
-      const label = h('input', {placeholder: 'Bezeichnung', style: 'width:100%'});
-      const size = withSize ? gbIn(withSize) : null;
-      modal(h('h2', {}, title), withSize ? h('div', {}, h('div', {class: 'small mute'}, `Größe (GB, höchstens ${gb(withSize)})`), size) : null,
-        h('div', {class: 'small mute'}, 'Dateisystem'), fs, h('div', {class: 'small mute'}, 'Bezeichnung'), label,
-        h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
-          h('button', {class: 'btn pri', onclick: () => { closeModal(); onok(fs.value, label.value.trim(), size ? Math.min(toBytes(size), withSize) : 0); }}, 'Übernehmen')));
-    };
-    let nextNew = 900;
-    put(box,
-      h('div', {class: 'row'}, ...disks.map((x) => h('button', {class: 'btn' + (x.number === st.disk ? ' pri' : ''), onclick: () => {
-        if (st.ops.length && x.number !== st.disk) { toast('Erst die ausstehenden Änderungen ausführen oder verwerfen', true); return; }
-        st.disk = x.number; st.layout = null; st.sel = null; render();
-      }}, `Platte ${x.number} · ${x.model}`))),
-      h('div', {class: 'card'}, h('div', {class: 'row between'}, h('div', {}, h('strong', {style: 'font-size:18px'}, diskTitle(d)), h('div', {class: 'mute small'}, diskSub(d))),
-        st.ops.length ? h('span', {class: 'chip off'}, st.ops.length + ' Änderung(en) ausstehend') : null),
-        diskBar(view, (x) => x.number === st.sel, (x) => { st.sel = x.number; st.selFree = null; render(); }, (f) => { st.selFree = f; st.sel = null; render(); }, (f) => st.selFree && f.offset === st.selFree.offset),
-        h('div', {class: 'mute small'}, 'Partition oder freien Bereich anklicken.')),
-      p ? h('div', {class: 'card'}, h('strong', {}, `${partName(p)} · ${gb(p.size_bytes)} · ${p.fs || '–'}`),
-        h('div', {class: 'row'},
-          h('button', {class: 'btn', onclick: resizeDlg}, 'Verschieben / Größe ändern'),
-          p.isNew ? null : h('button', {class: 'btn', onclick: () => fsDlg('Formatieren: ' + partName(p), (fs, label) => addOp({op: 'format', partition: p.number, fs, label}, () => { p.fs = fs; p.label = label; p.pending = true; }))}, 'Formatieren'),
-          p.isNew || !['ntfs', 'fat32', 'exfat'].includes(p.fs) ? null : h('button', {class: 'btn', onclick: () => {
-            const i = h('input', {value: p.label || '', style: 'width:100%'});
-            modal(h('h2', {}, 'Umbenennen'), i, h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
-              h('button', {class: 'btn pri', onclick: () => { closeModal(); addOp({op: 'label', partition: p.number, label: i.value.trim()}, () => { p.label = i.value.trim(); p.pending = true; }); }}, 'Übernehmen')));
-          }}, 'Umbenennen'),
-          p.isNew ? null : h('button', {class: 'btn danger', onclick: () => addOp({op: 'delete', partition: p.number}, () => { st.layout = st.layout.filter((x) => x !== p); })}, 'Löschen'))) : null,
-      st.selFree ? h('div', {class: 'card'}, h('strong', {}, `Freier Bereich · ${gb(st.selFree.size)}`),
-        h('div', {class: 'row'}, h('button', {class: 'btn pri', onclick: () => fsDlg('Neue Partition', (fs, label, size) => {
-          const f = st.selFree;
-          const op = {op: 'create', offset_bytes: f.offset, size_bytes: size, fs, label};
-          addOp(op, () => { st.layout.push({number: ++nextNew + st.ops.length * 10, offset_bytes: f.offset, size_bytes: size, fs, label, kind: 'data', isNew: true, pending: true, opRef: op}); });
-        }, st.selFree.size)}, 'Neue Partition anlegen'))) : null,
-      st.ops.length ? h('div', {class: 'card scroll', style: 'max-height:150px'}, h('strong', {}, 'Ausstehend'), ...st.ops.map((o, i) => h('div', {class: 'soft small'}, `${i + 1}. ` +
-        ({resize: `Partition ${o.partition}: Start ${gb(o.offset_bytes)}, Größe ${gb(o.size_bytes)}`, delete: `Partition ${o.partition} löschen`, create: `Neue Partition ${gb(o.size_bytes)} ${o.fs.toUpperCase()} „${o.label}“`, format: `Partition ${o.partition} formatieren (${o.fs.toUpperCase()})`, label: `Partition ${o.partition} umbenennen in „${o.label}“`})[o.op]))) : null,
-      h('div', {class: 'row', style: 'justify-content:flex-end;margin-top:auto'},
-        h('button', {class: 'btn', disabled: !st.ops.length, onclick: () => { st.ops = []; st.layout = null; st.sel = null; st.selFree = null; render(); }}, 'Alles verwerfen'),
-        h('button', {class: 'btn pri', disabled: !st.ops.length, onclick: async () => {
-          const r = {disk: d.number, serial: d.serial, ops: st.ops};
-          const c = await api('partitions/check', r).catch((e) => ({ok: false, error: e.message}));
-          if (!c.ok) { toast(c.error, true); return; }
-          const ok = await confirmDlg('Änderungen ausführen?', h('div', {}, ...c.summary.map((x) => h('div', {}, '• ' + x)), ...c.warnings.map((w) => h('div', {class: 'warn', style: 'margin-top:8px'}, w)),
-            h('div', {class: 'mute small', style: 'margin-top:8px'}, `${diskTitle(d)} · SN ${d.serial || 'unbekannt'}. Die alte Partitionstabelle wird gesichert.`)), 'Ausführen', c.warnings.length > 0);
-          if (!ok) return;
-          const ops = st.ops; st.ops = []; st.layout = null;
-          startJob({tool: 'partitions', parts: {...r, ops}});
-        }}, 'Prüfen und ausführen')));
-  })();
-  return frame('Partitionen bearbeiten', box, 'Änderungen werden erst mit „Prüfen und ausführen“ geschrieben · Esc = zurück');
-};
+// ---------- partition editor: partedit.js ----------
 
 function eraseReport(r) {
   const rows = [['Platte', r.model], ['Seriennummer', r.serial || 'unbekannt'], ['Größe', gb(r.size_bytes)], ['Verfahren', r.method_text || r.method],
@@ -806,7 +742,7 @@ function unlockDlg(v, done) {
   const inp = h('input', {placeholder: '000000-000000-000000-000000-000000-000000-000000-000000', style: 'width:100%', class: 'code'});
   modal(h('h2', {}, 'BitLocker entsperren'), h('div', {class: 'soft'}, `„${v.name}“ ist mit BitLocker verschlüsselt. Bitte den Wiederherstellungsschlüssel eingeben (48 Ziffern). Er steht im Microsoft-Konto des Benutzers, im Active Directory oder in der Dokumentation des Kunden.`), inp,
     h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
-      h('button', {class: 'btn pri', onclick: async () => { try { await api('fs/unlock', {Vol: v.id, Key: inp.value}); closeModal(); toast('Entsperrt (nur lesen)'); done(); } catch (e) { toast(e.message, true); } }}, 'Entsperren')));
+      h('button', {class: 'btn pri', onclick: async () => { try { await api('fs/unlock', {Vol: v.id, Key: inp.value}); closeModal(); toast('Entsperrt'); done(); } catch (e) { toast(e.message, true); } }}, 'Entsperren')));
   setTimeout(() => inp.focus(), 50);
 }
 function copyDlg(st) {

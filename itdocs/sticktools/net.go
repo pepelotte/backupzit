@@ -83,7 +83,7 @@ func wifiList(ctx context.Context) ([]wifiNet, error) {
 
 // splitNmcli splits nmcli's terse output (":" separated, "\:" escaped).
 func splitNmcli(l string) []string {
-	var out []string
+	out := []string{}
 	var cur strings.Builder
 	for i := 0; i < len(l); i++ {
 		switch {
@@ -164,7 +164,7 @@ func loadFirmware(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var usb []string
+	usb := []string{}
 	for _, l := range strings.Split(string(out), "\n") {
 		f := strings.Fields(l)
 		if len(f) >= 2 && f[1] == "usb" {

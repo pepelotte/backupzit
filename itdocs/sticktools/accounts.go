@@ -56,7 +56,7 @@ func samPath(vol string) (string, error) {
 
 // sampasswd -l: rid:name:admin:acb:hashlen (hex numbers).
 func parseSamList(out string) []account {
-	var l []account
+	l := []account{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(strings.TrimSpace(line), ":")
 		if len(f) < 5 {

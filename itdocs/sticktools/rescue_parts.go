@@ -23,11 +23,13 @@ import (
 // boot sector is damaged is repaired from its backup.
 
 type rescueSource struct {
-	Disk   *int   `json:"disk"`
-	Image  string `json:"image"`
-	Offset uint64 `json:"offset_bytes"` // one partition only (optional)
-	Size   uint64 `json:"size_bytes"`
-	Serial string `json:"serial,omitempty"` // to find the disk again after a restart
+	Disk  *int   `json:"disk"`
+	Image string `json:"image"`
+	// BitLocker: the opened (decrypted) partition, by device name.
+	BitLocker string `json:"bitlocker,omitempty"`
+	Offset    uint64 `json:"offset_bytes"` // one partition only (optional)
+	Size      uint64 `json:"size_bytes"`
+	Serial    string `json:"serial,omitempty"` // to find the disk again after a restart
 }
 
 type openedSource struct {
@@ -53,6 +55,19 @@ func openSource(ctx context.Context, s rescueSource) (*openedSource, error) {
 			o.Bad = m.badRanges()
 		}
 		return o, nil
+	}
+	if s.BitLocker != "" {
+		for _, b := range bitlockerVols(ctx) {
+			if b.Dev == s.BitLocker && b.State == "unlocked" {
+				fi, err := os.Stat(blFile(b.Dev))
+				if err != nil {
+					return nil, errors.New("BitLocker-Partition nicht mehr entsperrt")
+				}
+				return &openedSource{Path: blFile(b.Dev), Size: uint64(fi.Size()),
+					Label: fmt.Sprintf("BitLocker entsperrt · Platte %d · Partition %d", b.Disk, b.Partition)}, nil
+			}
+		}
+		return nil, errors.New("BitLocker-Partition ist nicht entsperrt. Bitte zuerst mit dem Wiederherstellungsschlüssel entsperren")
 	}
 	if s.Disk == nil {
 		return nil, errors.New("Quelle fehlt")
@@ -455,6 +470,9 @@ func recoverPartition(ctx context.Context, r recoverRequest) ([]string, error) {
 }
 
 func recoverPartitionPath(ctx context.Context, o *openedSource, r recoverRequest) ([]string, error) {
+	if o.Disk == nil && o.Image == nil {
+		return nil, errors.New("Partitionen wiederherstellen geht nur auf einer Platte oder einem Abbild")
+	}
 	if o.Disk != nil {
 		if err := unmountDisk(ctx, o.Disk); err != nil {
 			return nil, err

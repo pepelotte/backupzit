@@ -30,7 +30,7 @@ func windowsInstalls(ctx context.Context) ([]windowsInstall, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []windowsInstall
+	out := []windowsInstall{}
 	for _, d := range disks {
 		if d.Stick {
 			continue
@@ -39,6 +39,12 @@ func windowsInstalls(ctx context.Context) ([]windowsInstall, error) {
 			if p.Windows != "" {
 				out = append(out, windowsInstall{Vol: filepath.Base(p.Path), Name: p.Windows, Disk: d.Number, Part: p.Number})
 			}
+		}
+	}
+	// Windows on a BitLocker partition the technician has unlocked.
+	for _, b := range bitlockerVols(ctx) {
+		if b.State == "unlocked" && b.Windows != "" {
+			out = append(out, windowsInstall{Vol: b.Vol, Name: b.Windows + " (BitLocker)", Disk: b.Disk, Part: b.Partition})
 		}
 	}
 	return out, nil
