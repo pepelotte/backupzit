@@ -13,14 +13,20 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 // Erasing a disk, always the safe way (decision IT DOCS, 21.12.2026):
 //   NVMe SSD:  Sanitize (block erase, else crypto erase), else Format with user data erase
 //   SATA:      ATA Secure Erase (enhanced if possible)
 //   otherwise: once with zeros (also when Secure Erase is blocked)
-// Then a sample check: 2048 random blocks plus start and end of the disk.
+// Then a sample check, read past the kernel's cache (O_DIRECT): 8192 random
+// blocks plus start and end of the disk. If the check after a hardware erase
+// is not clean (some SSDs return leftovers or random data for erased blocks),
+// the disk is overwritten once with zeros and checked again (IT DOCS,
+// 23.12.2026).
 
 type eraseReport struct {
 	Model      string `json:"model"`
@@ -34,9 +40,30 @@ type eraseReport struct {
 	Samples    int    `json:"verified_samples"`
 	VerifiedOK bool   `json:"verified_ok"`
 	Note       string `json:"note,omitempty"`
+	// What the checks found (every check, in order).
+	Checks []sampleCheck `json:"checks,omitempty"`
+	Steps  []string      `json:"steps,omitempty"`
 }
 
-const sampleBlocks = 2048
+// sampleCheck: result of one check of the samples.
+type sampleCheck struct {
+	After      string `json:"after"`      // which step it checked
+	Total      int    `json:"total"`      // samples read
+	Unreadable int    `json:"unreadable"` // read errors
+	NotEmpty   int    `json:"not_empty"`  // not all 0x00 / all 0xFF
+	Unchanged  int    `json:"unchanged"`  // still the old content (had data before)
+}
+
+func (c sampleCheck) clean() bool { return c.Total > 0 && c.Unreadable == 0 && c.NotEmpty == 0 }
+
+func (c sampleCheck) text() string {
+	if c.clean() {
+		return fmt.Sprintf("%s: alle %d Stellen leer", c.After, c.Total)
+	}
+	return fmt.Sprintf("%s: %d von %d Stellen nicht leer, davon %d mit unverändert altem Inhalt, %d nicht lesbar", c.After, c.NotEmpty, c.Total, c.Unchanged, c.Unreadable)
+}
+
+const sampleBlocks = 8192
 
 // eraseDisk erases d. operator is the technician's name for the report.
 func eraseDisk(ctx context.Context, j *Job, d *Disk, operator string) (any, error) {
@@ -53,7 +80,9 @@ func eraseDisk(ctx context.Context, j *Job, d *Disk, operator string) (any, erro
 		}
 	}
 	rep := &eraseReport{Model: d.Model, Serial: d.Serial, Size: d.Size, Operator: operator, Started: time.Now().Format(time.RFC3339)}
-	before := sampleHashes(d.Path, d.Size, sampleOffsets(d.Size))
+	// The same places are read before and after (to see what stayed).
+	offs := sampleOffsets(d.Size)
+	before := sampleHashes(d.Path, offs)
 	var err error
 	switch {
 	case d.Bus == "nvme":
@@ -70,21 +99,28 @@ func eraseDisk(ctx context.Context, j *Job, d *Disk, operator string) (any, erro
 	if err != nil {
 		return map[string]any{"report": rep}, err
 	}
+	rep.Steps = append(rep.Steps, rep.MethodText)
 	j.progress(-1, "Stichprobe wird geprüft …", 0)
-	offs := sampleOffsets(d.Size)
 	rep.Samples = len(offs)
-	if rep.Method == "nvme_crypto_erase" {
-		// Crypto erase leaves random data: check that nothing old is left.
-		after := sampleHashes(d.Path, d.Size, offs)
-		same := 0
-		for i := range after {
-			if after[i] == before[i] && before[i] != zeroHash {
-				same++
-			}
+	c := checkSamples(d.Path, offs, before, rep.MethodText)
+	rep.Checks = append(rep.Checks, c)
+	j.logf("Prüfung %s", c.text())
+	rep.VerifiedOK = c.clean()
+	if !rep.VerifiedOK && rep.Method != "zeros" {
+		// Hardware erase not provably clean: overwrite once with zeros.
+		j.logf("Nach %s ist die Platte nicht nachweisbar leer. Sie wird jetzt einmal komplett mit Nullen überschrieben.", rep.MethodText)
+		first := rep.MethodText
+		rep.Method, rep.MethodText = "zeros", "Einmal mit Nullen überschrieben"
+		if err := eraseZeros(ctx, j, d, rep); err != nil {
+			return map[string]any{"report": rep}, err
 		}
-		rep.VerifiedOK = same == 0
-	} else {
-		rep.VerifiedOK = uniformSamples(d.Path, offs)
+		rep.Method, rep.MethodText = "zeros_after_"+strings.ToLower(strings.Fields(first)[0]), first+", danach einmal mit Nullen überschrieben"
+		rep.Steps = append(rep.Steps, "Einmal mit Nullen überschrieben")
+		j.progress(-1, "Stichprobe wird erneut geprüft …", 0)
+		c = checkSamples(d.Path, offs, before, "Nach dem Überschreiben")
+		rep.Checks = append(rep.Checks, c)
+		j.logf("Prüfung %s", c.text())
+		rep.VerifiedOK = c.clean()
 	}
 	rep.Finished = time.Now().Format(time.RFC3339)
 	_, _ = run(ctx, "partprobe", d.Path)
@@ -92,7 +128,11 @@ func eraseDisk(ctx context.Context, j *Job, d *Disk, operator string) (any, erro
 	invCache = nil
 	invMu.Unlock()
 	if !rep.VerifiedOK {
-		return map[string]any{"report": rep}, errors.New("Die Stichprobe hat noch Daten gefunden. Bitte erneut löschen")
+		last := rep.Checks[len(rep.Checks)-1]
+		if last.Unreadable > 0 {
+			return map[string]any{"report": rep}, fmt.Errorf("Die Platte lässt sich an %d Stellen nicht lesen. Sie ist vermutlich defekt und sollte physisch vernichtet werden", last.Unreadable)
+		}
+		return map[string]any{"report": rep}, fmt.Errorf("Auch nach dem Überschreiben mit Nullen sind %d von %d Stellen nicht leer. Die Platte hält Schreibvorgänge nicht ein (defekt oder schreibgeschützt) und sollte physisch vernichtet werden", last.NotEmpty, last.Total)
 	}
 	j.logf("Gelöscht (%s). Stichprobe von %d Stellen in Ordnung", rep.MethodText, rep.Samples)
 	return map[string]any{"report": rep}, nil
@@ -265,13 +305,17 @@ func eraseZeros(ctx context.Context, j *Job, d *Disk, rep *eraseReport) error {
 	if rep.Method == "" || strings.HasPrefix(rep.Method, "ata") {
 		rep.Method, rep.MethodText = "zeros", "Einmal mit Nullen überschrieben"
 	}
-	f, err := os.OpenFile(d.Path, os.O_WRONLY|os.O_SYNC, 0)
+	// O_DIRECT: past the cache, straight onto the disk (and much faster than O_SYNC)
+	f, err := os.OpenFile(d.Path, os.O_WRONLY|syscall.O_DIRECT, 0)
+	if err != nil {
+		f, err = os.OpenFile(d.Path, os.O_WRONLY|os.O_SYNC, 0)
+	}
 	if err != nil {
 		return fmt.Errorf("Platte nicht beschreibbar: %v", err)
 	}
 	defer f.Close()
 	const block = 16 << 20
-	buf := make([]byte, block)
+	buf := alignedBuf(block)
 	start := time.Now()
 	for off := uint64(0); off < d.Size; off += block {
 		if ctx.Err() != nil {
@@ -290,9 +334,9 @@ func eraseZeros(ctx context.Context, j *Job, d *Disk, rep *eraseReport) error {
 		eta := int(el / float64(done) * float64(d.Size-done))
 		j.progress(int(done*100/d.Size), fmt.Sprintf("%s von %s überschrieben", gb(done, d.Size), gb(d.Size, d.Size)), eta)
 	}
-	if d.Bus != "usb" && !d.Rotational {
-		_, _ = run(ctx, "blkdiscard", d.Path) // SSD: give the blocks back as well
-	}
+	// No discard afterwards: some SSDs return undefined data for discarded
+	// blocks, and the check must see the zeros.
+	_ = f.Sync()
 	return nil
 }
 
@@ -316,14 +360,38 @@ func sampleOffsets(size uint64) []uint64 {
 
 var zeroHash = sha256.Sum256(make([]byte, 4096))
 
-func sampleHashes(dev string, size uint64, offs []uint64) [][32]byte {
+// alignedBuf: a buffer aligned to 4 KiB, as O_DIRECT needs.
+func alignedBuf(n int) []byte {
+	b := make([]byte, n+4096)
+	off := 0
+	if r := int(uintptr(unsafe.Pointer(&b[0])) & 4095); r != 0 {
+		off = 4096 - r
+	}
+	return b[off : off+n]
+}
+
+// openDirect opens the disk for reading past the kernel's page cache, so a
+// check sees what the disk returns now, not what was read before the erase.
+func openDirect(dev string) (*os.File, error) {
+	f, err := os.OpenFile(dev, os.O_RDONLY|syscall.O_DIRECT, 0)
+	if err == nil {
+		return f, nil
+	}
+	// fallback: drop the cache, then read normally
+	_ = exec.Command("blockdev", "--flushbufs", dev).Run()
+	_ = os.WriteFile("/proc/sys/vm/drop_caches", []byte("1"), 0o644) // #nosec G306 -- kernel knob
+	return os.Open(dev)
+}
+
+// sampleHashes: hash of every sample; zero value for unreadable ones.
+func sampleHashes(dev string, offs []uint64) [][32]byte {
 	out := make([][32]byte, len(offs))
-	f, err := os.Open(dev)
+	f, err := openDirect(dev)
 	if err != nil {
 		return out
 	}
 	defer f.Close()
-	buf := make([]byte, 4096)
+	buf := alignedBuf(4096)
 	for i, o := range offs {
 		if _, err := f.ReadAt(buf, int64(o)); err == nil {
 			out[i] = sha256.Sum256(buf)
@@ -332,27 +400,44 @@ func sampleHashes(dev string, size uint64, offs []uint64) [][32]byte {
 	return out
 }
 
-// uniformSamples: every sample reads as all 0x00 (or all 0xFF after a block erase).
-func uniformSamples(dev string, offs []uint64) bool {
+// checkSamples reads the samples past the cache: a sample is empty when all
+// bytes are 0x00 or all 0xFF; unchanged when it still has its old content.
+func checkSamples(dev string, offs []uint64, before [][32]byte, after string) sampleCheck {
+	c := sampleCheck{After: "Nach " + after, Total: len(offs)}
+	if strings.HasPrefix(after, "Nach ") {
+		c.After = after
+	}
 	_ = exec.Command("blockdev", "--flushbufs", dev).Run()
-	f, err := os.Open(dev)
+	f, err := openDirect(dev)
 	if err != nil {
-		return false
+		c.Unreadable = len(offs)
+		return c
 	}
 	defer f.Close()
-	buf := make([]byte, 4096)
-	for _, o := range offs {
+	buf := alignedBuf(4096)
+	for i, o := range offs {
 		if _, err := f.ReadAt(buf, int64(o)); err != nil {
-			return false
+			c.Unreadable++
+			continue
 		}
-		v := buf[0]
-		if v != 0 && v != 0xFF {
-			return false
-		}
-		for _, c := range buf {
-			if c != v {
-				return false
+		if !uniform(buf) {
+			c.NotEmpty++
+			if i < len(before) && before[i] != ([32]byte{}) && before[i] != zeroHash && sha256.Sum256(buf) == before[i] {
+				c.Unchanged++
 			}
+		}
+	}
+	return c
+}
+
+func uniform(b []byte) bool {
+	v := b[0]
+	if v != 0 && v != 0xFF {
+		return false
+	}
+	for _, x := range b {
+		if x != v {
+			return false
 		}
 	}
 	return true

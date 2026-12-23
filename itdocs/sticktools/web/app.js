@@ -660,7 +660,9 @@ views.clone = (a) => {
 function eraseReport(r) {
   const rows = [['Platte', r.model], ['Seriennummer', r.serial || 'unbekannt'], ['Größe', gb(r.size_bytes)], ['Verfahren', r.method_text || r.method],
     ['Beginn', dt(r.started_at)], ['Ende', dt(r.finished_at)], ['Durchgeführt von', r.operator || '–'],
-    ['Prüfung', r.verified_ok ? `Stichprobe von ${r.verified_samples} Stellen: keine Daten mehr` : 'nicht bestanden']];
+    ['Prüfung', r.verified_ok ? `Stichprobe von ${r.verified_samples} Stellen direkt von der Platte gelesen: keine Daten mehr` : 'nicht bestanden'],
+    ...(r.checks || []).map((c, i) => [`Prüfung ${i + 1}`, c.not_empty === 0 && c.unreadable === 0 ? `${c.after}: alle ${c.total} Stellen leer`
+      : `${c.after}: ${c.not_empty} von ${c.total} Stellen nicht leer (${c.unchanged} mit altem Inhalt${c.unreadable ? ', ' + c.unreadable + ' nicht lesbar' : ''})`])];
   const html = '<!doctype html><meta charset="utf-8"><title>Löschprotokoll</title><body style="font-family:sans-serif;max-width:720px;margin:40px auto">' +
     '<h1>Löschprotokoll</h1><p>IT DOCS Restore-Stick</p><table cellpadding="6" border="1" style="border-collapse:collapse">' +
     rows.map(([k, v]) => `<tr><th align="left">${k}</th><td>${String(v).replace(/[<&]/g, (c) => ({'<': '&lt;', '&': '&amp;'})[c])}</td></tr>`).join('') + '</table>' +
