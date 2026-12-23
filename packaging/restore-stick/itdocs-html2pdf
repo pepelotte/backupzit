@@ -1,0 +1,61 @@
+#!/usr/bin/python3
+"""Print an HTML file to PDF (A4) with the stick's WebKit, for the reports of
+the hardware tests. Usage: itdocs-html2pdf in.html out.pdf
+Needs a display (the stick's X on :0)."""
+import sys
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import Gtk, WebKit2, GLib  # noqa: E402
+
+src, dst = sys.argv[1], sys.argv[2]
+result = {"ok": False}
+
+
+def finish(*_):
+    result["ok"] = True
+    Gtk.main_quit()
+
+
+def failed(_op, err):
+    sys.stderr.write("print failed: %s\n" % err)
+    Gtk.main_quit()
+
+
+def loaded(view, event):
+    if event != WebKit2.LoadEvent.FINISHED:
+        return
+    # charts and fonts settle
+    GLib.timeout_add(400, do_print, view)
+
+
+def do_print(view):
+    settings = Gtk.PrintSettings()
+    settings.set(Gtk.PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf")
+    settings.set(Gtk.PRINT_SETTINGS_OUTPUT_URI, "file://" + dst)
+    settings.set_printer("Print to File")
+    page = Gtk.PageSetup()
+    page.set_paper_size(Gtk.PaperSize.new(Gtk.PAPER_NAME_A4))
+    for side in ("top", "bottom", "left", "right"):
+        getattr(page, "set_%s_margin" % side)(0, Gtk.Unit.MM)
+    op = WebKit2.PrintOperation.new(view)
+    op.set_print_settings(settings)
+    op.set_page_setup(page)
+    op.connect("finished", finish)
+    op.connect("failed", failed)
+    op.print_()
+    return False
+
+
+win = Gtk.OffscreenWindow()
+view = WebKit2.WebView()
+view.get_settings().set_enable_javascript(False)
+win.add(view)
+win.set_default_size(794, 1123)
+win.show_all()
+view.connect("load-changed", loaded)
+with open(src, encoding="utf-8") as f:
+    view.load_html(f.read(), "file:///")
+GLib.timeout_add_seconds(60, Gtk.main_quit)
+Gtk.main()
+sys.exit(0 if result["ok"] else 1)

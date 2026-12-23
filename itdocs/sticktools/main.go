@@ -83,6 +83,9 @@ func (e apiErr) Error() string { return e.msg }
 
 func bad(msg string) error { return apiErr{http.StatusBadRequest, msg} }
 
+// rawHTML is answered as a page, not as JSON.
+type rawHTML []byte
+
 func (s *server) api(w http.ResponseWriter, r *http.Request) {
 	// Only the local kiosk may call: refuse requests made for other hosts
 	// (DNS rebinding) and from other origins.
@@ -95,6 +98,13 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.route(r)
+	if page, ok := res.(rawHTML); ok && err == nil {
+		// a report page: no scripts, shown in the kiosk
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:")
+		_, _ = w.Write(page)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
@@ -169,6 +179,27 @@ func (s *server) route(r *http.Request) (any, error) {
 			return nil, bad("unbekannt")
 		}
 		return map[string]any{}, nil
+
+	case p == "hw/start" && post:
+		b, err := body[hwRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		j, err := s.startHWTest(b)
+		if err != nil {
+			return nil, err
+		}
+		return j.view(), nil
+
+	case p == "hw/reports" && get:
+		return listReports(), nil
+
+	case strings.HasPrefix(p, "hw/report/") && get:
+		b, err := reportHTML(strings.TrimPrefix(p, "hw/report/"))
+		if err != nil {
+			return nil, bad("Bericht nicht gefunden")
+		}
+		return rawHTML(b), nil
 
 	case p == "net/diag" && get:
 		return netDiag(ctx), nil

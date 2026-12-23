@@ -49,3 +49,10 @@ zu Administratoren, eingebauten Administrator aktivieren; mit chntpw-Werkzeugen 
 Kontobits, SAM vorher in „IT DOCS Wartung“). Windows installieren: Setups aus der Partition `WINSETUP` des
 Sticks (vom Management-Agenten angelegt), gewählte Version wird in den Hauptordner geschoben, GRUB startet
 einmalig das Setup (`EFI/itdocs/grubenv`, `itdocs_next=winsetup`, danach `continue` = von der Platte starten).
+
+Hardware testen (`hwinfo.go`, `hwtests.go`, `hwreport.go`, `web/hwtest.js`): Arbeitsspeicher (stressapptest),
+Prozessor (stress-ng mit Prüfung), Grafik (glmark2 off-screen, glxinfo), Netzwerk (ethtool, Ping, Down-/Upload),
+Mainboard und Sensoren (dmidecode, hwmon, Fehlerspeicher MCE/EDAC/AER, Akku, TPM) und Stresstest. Während des Tests
+jede Sekunde Temperatur, Takt, Last, Leistung (RAPL), Lüfter. Bericht als HTML (Diagramme als SVG, Schriften als kleine
+Teilmengen aus `fonts/`), als PDF gedruckt mit `itdocs-html2pdf` (WebKit) und abgelegt in `RCONFIG\Berichte`
+(ältester zuerst gelöscht, wenn der Platz knapp wird). Lokaler Probelauf: `go test -tags hwlocal -run TestHWLocal`.

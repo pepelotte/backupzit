@@ -331,6 +331,8 @@ views.tools = () => frame('Weitere Werkzeuge', [
     tcard('◈', 'Startpartition und Schreibschutz', 'EFI kennzeichnen, „schreibgeschützt“ und „versteckt“ aufheben.', () => go('attrs')),
     tcard('⌫', 'Platte sicher löschen', 'SSD und Festplatte auf dem sicheren Weg, mit Protokoll.', () => go('erase'))),
   h('div', {class: 'grid3'}, tcard('⇩', 'Dateien retten', 'Partition wiederherstellen, gelöschte Dateien, Tiefensuche.', () => go('rescue'))),
+  h('div', {class: 'sect'}, 'Hardware'),
+  h('div', {class: 'grid3'}, tcard('⚙', 'Hardware testen', 'Arbeitsspeicher, Prozessor, Grafik, Netzwerk, Mainboard, Stresstest. Mit PDF-Bericht auf dem Stick.', () => go('hw'))),
   h('div', {class: 'sect'}, 'Stick'),
   h('div', {class: 'grid3'}, tcard('☰', 'Startprotokoll', 'Meldungen beim Start des Sticks, Dienste, Fehler. Zum Weitergeben an IT DOCS.', () => go('bootlog')))]);
 

@@ -43,7 +43,8 @@ apt-get -o DPkg::Lock::Timeout=900 install -y --no-install-recommends \
     xserver-xorg-core xserver-xorg-video-all xserver-xorg-input-libinput xinit x11-xserver-utils \
     python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 fonts-dejavu-core \
     libxtst6 libxext6 libxfixes3 libxrandr2 libxdamage1 \
-    smartmontools nvme-cli hdparm chntpw dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone dmsetup dosfstools
+    smartmontools nvme-cli hdparm chntpw dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone dmsetup dosfstools \
+    stress-ng stressapptest glmark2-x11 mesa-utils libgl1-mesa-dri ethtool dmidecode xvfb xauth
 locale-gen de_DE.UTF-8
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 printf 'XKBLAYOUT="de"\nXKBMODEL="pc105"\n' > /etc/default/keyboard
@@ -70,7 +71,7 @@ echo "$RB_SHA256  $RB_WHL" | sha256sum -c -
 mkdir -p "$ROOT/usr/local/lib/itdocs/recuperabit"
 python3 -m zipfile -e "$RB_WHL" "$ROOT/usr/local/lib/itdocs/recuperabit"
 rm -rf "$RB_TMP"
-for f in itdocs-stick-screen itdocs-rconfig itdocs-kiosk itdocs-gui itdocs-mesh itdocs-recuperabit; do
+for f in itdocs-stick-screen itdocs-rconfig itdocs-kiosk itdocs-gui itdocs-mesh itdocs-recuperabit itdocs-html2pdf; do
     install -m 0755 "$SRC/$f" "$ROOT/usr/local/bin/$f"
 done
 install -m 0644 "$SRC"/systemd/*.service "$ROOT/etc/systemd/system/"
