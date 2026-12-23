@@ -241,6 +241,10 @@ func (f *fakes) backupZit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "x is not in the backup"})
 	case r.Method == "GET" && p == "/agents":
 		writeJSON(w, 200, []any{map[string]any{"id": 12, "hostname": "PC-01"}})
+	case r.Method == "GET" && p == "/agents/13": // installed with another customer's package
+		writeJSON(w, 200, map[string]any{"id": 13, "hostname": "PC-FREMD", "enroll_label": "itdocs:9d1c2b3a-4e5f-4a6b-8c7d-0e1f2a3b4c5d:7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"})
+	case r.Method == "GET" && p == "/agents/14": // this customer's agent
+		writeJSON(w, 200, map[string]any{"id": 14, "hostname": "PC-EIGEN", "enroll_label": "itdocs:" + customer + ":7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d"})
 	case r.Method == "GET" && p == "/agents/12":
 		writeJSON(w, 200, map[string]any{"id": 12, "hostname": "PC-01", "os": "windows/amd64", "disks": []any{
 			map[string]any{"number": 0, "partitions": []any{map[string]any{"number": 1, "size": 100},

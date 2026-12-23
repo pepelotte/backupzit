@@ -375,6 +375,12 @@ func toInt(v any) int64 {
 		return x
 	case int:
 		return int64(x)
+	case json.RawMessage:
+		var n json.Number
+		if json.Unmarshal(x, &n) == nil {
+			v, _ := n.Int64()
+			return v
+		}
 	}
 	return 0
 }

@@ -383,3 +383,21 @@ func TestRunProgress(t *testing.T) {
 		t.Errorf("progress not sent: %v", f.statuses)
 	}
 }
+
+// A backup job only for an agent of the same customer (23.12.2026).
+func TestJobAgentOfOtherCustomer(t *testing.T) {
+	f, c := newFakes(t)
+	id := f.enqueue("job.create", map[string]any{"name": "x", "kind": "files", "agent_id": 13, "target_id": 3, "paths": []string{`C:\Daten`}})
+	process(t, c)
+	if res := f.result(id); res["status"] != "failed" || !strings.Contains(fmt.Sprint(res["error"]), "anderen Kunden") {
+		t.Fatalf("agent of another customer: %v", res)
+	}
+	if len(f.jobPosts) != 0 {
+		t.Fatal("job created")
+	}
+	id = f.enqueue("job.create", map[string]any{"name": "y", "kind": "files", "agent_id": 14, "target_id": 3, "paths": []string{`C:\Daten`}})
+	process(t, c)
+	if res := f.result(id); res["status"] != "done" {
+		t.Fatalf("own agent: %v", res)
+	}
+}

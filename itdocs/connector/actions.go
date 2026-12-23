@@ -435,6 +435,9 @@ func actJobCreate(ctx context.Context, c *connector, cmd Command) (any, error) {
 		}
 		warn = append(warn, w...)
 	}
+	if err := c.agentOfCustomer(ctx, toInt(body["agent_id"]), cmd.CustomerID); err != nil {
+		return nil, err
+	}
 	var job map[string]any
 	if err := c.bz.call(ctx, http.MethodPost, "/jobs", body, &job); err != nil {
 		return nil, err
@@ -454,6 +457,12 @@ func actJobUpdate(ctx context.Context, c *connector, cmd Command) (any, error) {
 	body, warn, _, err := jobBody(cmd.Params, false)
 	if err != nil {
 		return nil, err
+	}
+	var cur map[string]any
+	if err := c.bz.call(ctx, http.MethodGet, fmt.Sprintf("/jobs/%d", p.JobID), nil, &cur); err == nil {
+		if err := c.agentOfCustomer(ctx, toInt(cur["agent_id"]), cmd.CustomerID); err != nil {
+			return nil, err
+		}
 	}
 	var job map[string]any
 	if err := c.bz.call(ctx, http.MethodPatch, fmt.Sprintf("/jobs/%d", p.JobID), body, &job); err != nil {
@@ -571,4 +580,25 @@ func actRestoreFolder(ctx context.Context, c *connector, cmd Command) (any, erro
 	var res map[string]any
 	err = c.bz.call(ctx, http.MethodPost, fmt.Sprintf("/runs/%d/restore", p.RunID), body, &res)
 	return res, err
+}
+
+// agentOfCustomer: a backup job only for an agent of the same customer. The
+// customer of an agent is in its enrollment label (itdocs:<customer>:...);
+// restores, file browsing and the status go by it. A mismatch means the
+// agent was installed with another customer's package (23.12.2026: agents
+// 16-21) and must be corrected on the backup server first.
+func (c *connector) agentOfCustomer(ctx context.Context, agentID int64, customer string) error {
+	if agentID <= 0 || customer == "" {
+		return nil
+	}
+	var a map[string]any
+	if err := c.bz.call(ctx, http.MethodGet, fmt.Sprintf("/agents/%d", agentID), nil, &a); err != nil {
+		return nil // the backup server answers for unknown agents itself
+	}
+	cust, _, ok := parseLabel(str(a["enroll_label"]))
+	if ok && cust != techScope && cust != customer {
+		c.log.Warn("backup job refused: agent of another customer", "agent", agentID, "customer", customer, "agent_customer", cust)
+		return fail("Der Backup-Agent %d ist am Backup-Server einem anderen Kunden zugeordnet. Bitte IT DOCS informieren: die Zuordnung muss erst am Backup-Server korrigiert werden", agentID)
+	}
+	return nil
 }
