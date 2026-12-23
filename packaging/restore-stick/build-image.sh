@@ -44,7 +44,7 @@ apt-get -o DPkg::Lock::Timeout=900 install -y --no-install-recommends \
     python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 fonts-dejavu-core \
     libxtst6 libxext6 libxfixes3 libxrandr2 libxdamage1 \
     smartmontools nvme-cli hdparm chntpw dislocker exfatprogs efibootmgr gddrescue testdisk sleuthkit partclone dmsetup dosfstools \
-    stress-ng stressapptest glmark2-x11 mesa-utils libgl1-mesa-dri ethtool dmidecode xvfb xauth
+    stress-ng stressapptest glmark2-x11 mesa-utils libgl1-mesa-dri ethtool dmidecode xvfb xauth memtest86+
 locale-gen de_DE.UTF-8
 echo 'LANG=de_DE.UTF-8' > /etc/default/locale
 printf 'XKBLAYOUT="de"\nXKBMODEL="pc105"\n' > /etc/default/keyboard
@@ -130,6 +130,11 @@ if [ "$itdocs_next" = "winsetup" ]; then
 elif [ "$itdocs_next" = "continue" ]; then
     set default=disk
     set timeout=5
+elif [ "$itdocs_next" = "memtest" ]; then
+    set itdocs_next=
+    save_env --file $envfile itdocs_next
+    set default=memtest
+    set timeout=0
 fi
 menuentry "Windows-Installation fortsetzen (von der Platte starten)" --id disk {
     exit
@@ -143,6 +148,17 @@ menuentry "IT DOCS Restore-Stick" --id itdocs {
     linux /casper/vmlinuz boot=casper nopersistent quiet loglevel=3 splash noprompt fsck.mode=skip ---
     initrd /casper/initrd
 }
+menuentry "Arbeitsspeicher-Test (Memtest86+)" --id memtest {
+    search --no-floppy --set=root --file /.itdocs-restore-stick
+    if linux /EFI/itdocs/memtest86+x64.efi; then
+        boot
+    fi
+    echo ""
+    echo "Memtest86+ startet nur bei ausgeschaltetem Secure Boot."
+    echo "Secure Boot im BIOS ausschalten, testen, danach wieder einschalten."
+    echo "Zurueck zum Menue in 20 Sekunden (oder Taste druecken) ..."
+    sleep --interruptible 20
+}
 menuentry "Windows-Setup vom Stick" --id winsetup {
     search --no-floppy --set=root --label WINSETUP
     chainloader /efi/boot/bootx64.efi
@@ -152,6 +168,8 @@ done
 # GRUB's environment block (1 KiB), written by the tools before a restart
 # into the Windows setup.
 mkdir -p "$MED/EFI/itdocs"
+# Memtest86+ for the boot menu (needs Secure Boot off: it is not signed).
+cp "$ROOT/boot/memtest86+x64.efi" "$MED/EFI/itdocs/memtest86+x64.efi"
 { printf '# GRUB Environment Block\n'; head -c $(( 1024 - 25 )) /dev/zero | tr '\0' '#'; } > "$MED/EFI/itdocs/grubenv"
 
 # The image: room for the medium plus 10 %, then RCONFIG.

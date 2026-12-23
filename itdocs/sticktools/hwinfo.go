@@ -167,12 +167,7 @@ func readMachine(ctx context.Context) machineInfo {
 	m.GPUs = gpus(ctx)
 	m.NICs = nics(ctx)
 	// security
-	m.SecureBoot = "unbekannt"
-	if b, err := os.ReadFile(sysRoot + "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"); err == nil && len(b) > 0 {
-		m.SecureBoot = map[bool]string{true: "an", false: "aus"}[b[len(b)-1] == 1]
-	} else if _, err := os.Stat(sysRoot + "/sys/firmware/efi"); err != nil {
-		m.SecureBoot = "kein UEFI (BIOS-Modus)"
-	}
+	m.SecureBoot = readSecureBoot()
 	m.TPM = "keiner gefunden"
 	if v := readTrim("/sys/class/tpm/tpm0/tpm_version_major"); v != "" {
 		m.TPM = "TPM " + v + ".0"
@@ -189,6 +184,17 @@ func readMachine(ctx context.Context) machineInfo {
 		}
 	}
 	return m
+}
+
+// readSecureBoot: an | aus | kein UEFI (BIOS-Modus) | unbekannt
+func readSecureBoot() string {
+	if b, err := os.ReadFile(sysRoot + "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"); err == nil && len(b) > 0 {
+		return map[bool]string{true: "an", false: "aus"}[b[len(b)-1] == 1]
+	}
+	if _, err := os.Stat(sysRoot + "/sys/firmware/efi"); err != nil {
+		return "kein UEFI (BIOS-Modus)"
+	}
+	return "unbekannt"
 }
 
 func (m machineInfo) Name() string {

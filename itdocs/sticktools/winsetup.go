@@ -311,3 +311,19 @@ func startWindowsSetup(ctx context.Context, id string) error {
 	}()
 	return nil
 }
+
+// startMemtest restarts the computer once into Memtest86+ (boot menu entry
+// "memtest" of the stick). Memtest86+ is not signed for Secure Boot.
+func startMemtest(ctx context.Context) error {
+	if readSecureBoot() == "an" {
+		return bad("Secure Boot ist an: Memtest86+ startet dann nicht. Secure Boot im BIOS ausschalten, testen, danach wieder einschalten.")
+	}
+	if err := setNextBoot(ctx, "memtest"); err != nil {
+		return err
+	}
+	go func() {
+		time.Sleep(2 * time.Second)
+		_ = exec.Command("systemctl", "reboot").Run()
+	}()
+	return nil
+}

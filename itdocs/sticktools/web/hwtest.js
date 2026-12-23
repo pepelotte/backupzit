@@ -29,6 +29,7 @@ views.hw = (a) => {
         h('div', {class: 'row', style: 'gap:6px;flex-wrap:wrap'},
           ...t.mins.map((m) => h('button', {class: 'btn' + ((st.mins[t.id] || t.d) === m ? ' pri' : ''), style: 'padding:6px 12px;font-size:14px', onclick: () => { st.mins[t.id] = m; render(); }}, m + ' min')),
           h('span', {class: 'grow'}),
+          t.id === 'ram' ? h('button', {class: 'btn', title: 'Ganzer Speicher, nach Neustart', onclick: memtestDlg}, 'Memtest86+') : null,
           h('button', {class: 'btn pri', onclick: () => start(t)}, 'Starten'))))),
       h('div', {class: 'card'}, h('div', {class: 'row between'}, h('strong', {style: 'font-size:17px'}, 'Berichte'),
         h('span', {class: 'mute small'}, `Als PDF auf diesem Stick im Ordner „${reps.folder || 'Berichte'}“. Unter Windows: Laufwerk RCONFIG.` + (reps.free_bytes ? ` Frei: ${gb(reps.free_bytes)}` : ''))),
@@ -116,3 +117,19 @@ function fmtEta(s) {
 views.hwreport = (a) => frame('Bericht · ' + (a.title || ''),
   h('iframe', {src: '/api/hw/report/' + a.id, style: 'flex:1;border:0;border-radius:14px;background:#fff;width:100%;min-height:0'}),
   'Das PDF liegt auf dem Stick im Ordner „Berichte“ · Esc = zurück');
+
+// Memtest86+: restart once into the boot menu entry "memtest".
+async function memtestDlg() {
+  let sb = 'unbekannt';
+  try { sb = (await api('hw/memtest')).secure_boot; } catch (e) { /* ask anyway */ }
+  const on = sb === 'an';
+  modal(h('h2', {}, 'Arbeitsspeicher mit Memtest86+ prüfen'),
+    h('div', {class: 'soft', style: 'line-height:1.5'}, 'Der Computer startet neu in Memtest86+. Es prüft den ganzen Arbeitsspeicher, ohne dass ein System läuft, und ist damit gründlicher als der Test hier.'),
+    h('div', {class: 'soft', style: 'line-height:1.5'}, 'Memtest86+ läuft so lange, bis du es mit Esc beendest. Ein Durchgang (Pass) dauert je nach Größe 20 Minuten bis einige Stunden. Das Ergebnis steht nur auf dem Bildschirm: am besten fotografieren. Danach startet der Computer normal; der Stick ist mit „IT DOCS Restore-Stick“ wieder da.'),
+    on ? h('div', {class: 'banner warn'}, 'Secure Boot ist an. Memtest86+ ist nicht für Secure Boot signiert und startet dann nicht. Secure Boot im BIOS ausschalten, testen, danach wieder einschalten.')
+      : h('div', {class: 'mute small'}, 'Secure Boot: ' + sb + '. Auch später im Startmenü des Sticks: „Arbeitsspeicher-Test (Memtest86+)“.'),
+    h('div', {class: 'row', style: 'justify-content:flex-end'}, h('button', {class: 'btn', onclick: closeModal}, 'Abbrechen'),
+      h('button', {class: 'btn pri', disabled: on, onclick: async () => {
+        try { await api('hw/memtest', {}); closeModal(); toast('Neustart in Memtest86+ …'); } catch (e) { toast(e.message, true); }
+      }}, 'Jetzt neu starten')));
+}

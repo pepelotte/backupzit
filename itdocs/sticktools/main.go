@@ -191,6 +191,15 @@ func (s *server) route(r *http.Request) (any, error) {
 		}
 		return j.view(), nil
 
+	case p == "hw/memtest" && post:
+		if j := s.jobs.running(); j != nil {
+			return nil, bad("Es läuft noch ein Vorgang: " + j.Title)
+		}
+		return map[string]any{}, startMemtest(ctx)
+
+	case p == "hw/memtest" && get:
+		return map[string]any{"secure_boot": readSecureBoot()}, nil
+
 	case p == "hw/reports" && get:
 		return listReports(), nil
 
