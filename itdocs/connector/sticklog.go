@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -138,7 +139,10 @@ func (c *connector) addEvent(k *stickRec, e stickEvent, journal bool) {
 	}
 }
 
+// eventsView: sorted by time (reports can arrive out of order), the last n.
 func eventsView(ev []stickEvent, last int) []map[string]any {
+	ev = append([]stickEvent(nil), ev...)
+	sort.SliceStable(ev, func(a, b int) bool { return ev[a].At.Before(ev[b].At) })
 	if last > 0 && len(ev) > last {
 		ev = ev[len(ev)-last:]
 	}
@@ -167,4 +171,11 @@ func actStickLog(ctx context.Context, c *connector, cmd Command) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"stick_id": k.ID, "write_id": k.WriteID, "events": eventsView(k.Events, 0)}, nil
+}
+
+func orStr(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -222,8 +223,42 @@ func TestRestoreFlow(t *testing.T) {
 	if w := st0["sticks"].([]map[string]any)[0]["write"].(map[string]any); w["state"] != "failed" || w["step"] != "find_partitions" || w["code"] != "image_layout" {
 		t.Fatalf("write view: %v", w)
 	}
-	if _, err := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "write_id": wid, "state": "ready", "percent": 100, "usb_model": "SanDisk Ultra"}); err != nil {
+	// After a final report the state stays: the failed attempt is not ready later.
+	if r, _ := do("stick.progress", map[string]any{"stick_id": stickIDForTest, "write_id": wid, "state": "ready", "percent": 100}); r["ignored"] != "stale" {
+		t.Fatalf("report after final taken: %v", r)
+	}
+	// A new attempt; reports overtake each other (23.12.2026 12:00:43).
+	res, err = do("stick.media", map[string]any{"stick_id": stickIDForTest})
+	if err != nil {
 		t.Fatal(err)
+	}
+	wid2, _ := res["write_id"].(string)
+	t0 := time.Now().UTC()
+	at := func(s int) string { return t0.Add(time.Duration(s) * time.Second).Format(time.RFC3339Nano) }
+	for _, m := range []map[string]any{
+		{"seq": 1, "state": "writing", "percent": 50, "events": []map[string]any{{"at": at(1), "source": "agent", "text": "eins"}}},
+		{"seq": 3, "final": true, "state": "ready", "percent": 100, "usb_model": "SanDisk Ultra", "events": []map[string]any{{"at": at(3), "source": "agent", "text": "drei"}}},
+		{"seq": 2, "state": "writing", "percent": 92, "events": []map[string]any{{"at": at(2), "source": "agent", "text": "zwei"}}},
+		{"state": "writing", "percent": 93}, // agent without seq, after ready
+	} {
+		m["stick_id"], m["write_id"] = stickIDForTest, wid2
+		if _, err := do("stick.progress", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st1, _, _ := c.restoreStatus(ctx)
+	if w := st1["sticks"].([]map[string]any)[0]["write"].(map[string]any); w["state"] != "ready" || w["percent"] != 100 {
+		t.Fatalf("late report changed the state: %v", w)
+	}
+	lg2, _ := do("stick.log", map[string]any{"stick_id": stickIDForTest})
+	var order []string
+	for _, e := range lg2["events"].([]map[string]any) {
+		if txt := e["text"].(string); txt == "eins" || txt == "zwei" || txt == "drei" {
+			order = append(order, txt)
+		}
+	}
+	if strings.Join(order, ",") != "eins,zwei,drei" {
+		t.Fatalf("protocol not sorted by time: %v", order)
 	}
 	if _, err := do("stick.extend", map[string]any{"stick_id": stickIDForTest, "ttl_hours": 720}); err == nil {
 		t.Error("extended beyond the code's expiry") // the code expires 2027-01-14

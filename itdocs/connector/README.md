@@ -73,6 +73,9 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
   Stick `write.step/code/detail` und die letzten 30 Zeilen (`log`), alles mit `stick.log`. Ohne
   Meldung seit 15 Minuten: `failed`, Code `no_progress`. Fehler stehen auch im Journal
   (`restore stick write`). Nie im Protokoll: `config_b64`, Anmeldecode, Tokens.
+  Reihenfolge: Je `write_id` übernimmt der Connector nur Meldungen mit höherem `seq` (vom Agenten,
+  `result.seq`) und nach `final: true` bzw. `ready`/`failed` keine Zustandsänderung mehr; die
+  Protokollzeilen solcher Meldungen werden trotzdem gespeichert. Das Protokoll wird nach `at` sortiert.
 - **Geräte vom Stick** (`restore_agents`): Recovery-Agenten mit dieser Bezeichnung. Das Kennwort
   am Bildschirm ist aus der Agent-UUID abgeleitet (`pairingCode`).
 - **`restore.start`:** Plan als Text, Bestätigung `backup.restore` + Kunde + SHA-256 des Plans,

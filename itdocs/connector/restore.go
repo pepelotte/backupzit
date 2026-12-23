@@ -59,6 +59,10 @@ type stickRec struct {
 	// Write protocol (sticklog.go); WriteID marks one attempt.
 	WriteID string       `json:"write_id,omitempty"`
 	Events  []stickEvent `json:"events,omitempty"`
+	// WriteSeq: highest result.seq taken over for WriteID; WriteFinal: a
+	// final report (ready/failed) came, the state does not change any more.
+	WriteSeq   int  `json:"write_seq,omitempty"`
+	WriteFinal bool `json:"write_final,omitempty"`
 }
 
 type logEntry struct {
@@ -391,7 +395,7 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 	k.CodeExpires = ce
 	// Every hand-out is a new attempt with its own id; the protocol keeps
 	// the earlier attempts until it is full.
-	k.WriteID = newWriteID()
+	k.WriteID, k.WriteSeq, k.WriteFinal = newWriteID(), 0, false
 	k.Write, k.WriteAt = &stickWrite{State: "writing", Step: "media"}, time.Now()
 	c.addEvent(k, stickEvent{Source: "backup_server", Step: "media", Level: "info",
 		Text: fmt.Sprintf("Daten ausgegeben: Abbild %s (%d Bytes, SHA-256 %s…), restore.json %d Bytes, Fernwartung %s, Windows-Setups %s, Stick-Art %s",
@@ -416,6 +420,10 @@ func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, erro
 		Phase   string       `json:"phase"` // older agents: their name for the step
 		Source  string       `json:"source"`
 		Events  []stickEvent `json:"events"`
+		// From the agent (result.seq, result.final): running number per
+		// attempt and "this is the last report".
+		Seq   int  `json:"seq"`
+		Final bool `json:"final"`
 		stickWrite
 	}](cmd)
 	if err != nil {
@@ -442,6 +450,31 @@ func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, erro
 		c.addEvent(k, stickEvent{Source: "backup_server", Level: "warning", Code: "old_attempt", WriteID: p.WriteID,
 			Text: "Meldung zu einem früheren Schreibversuch, Zustand nicht übernommen: " + p.State}, false)
 		return map[string]any{"ignored": "old_attempt"}, s.save()
+	}
+	// Reports can overtake each other on the way: take only newer ones, and
+	// nothing after the final one (its lines still go into the protocol).
+	stale := ""
+	switch {
+	case k.WriteFinal:
+		stale = "nach dem Abschluss"
+	case p.Seq > 0 && p.Seq <= k.WriteSeq:
+		stale = fmt.Sprintf("veraltet (Nr. %d, übernommen bis Nr. %d)", p.Seq, k.WriteSeq)
+	case p.Seq == 0 && k.Write != nil && (k.Write.State == "ready" || k.Write.State == "failed") && p.State == "writing":
+		stale = "nach dem Abschluss" // agents without seq
+	}
+	if stale != "" {
+		for _, e := range limitEvents(p.Events) {
+			c.addEvent(k, e, false)
+		}
+		c.addEvent(k, stickEvent{Source: "backup_server", Level: "info", Code: "stale_report", Step: cleanID(orStr(p.Step, p.Phase)),
+			Text: fmt.Sprintf("Meldung %s, Zustand nicht übernommen: %s, %d %%", stale, p.State, p.Percent)}, false)
+		return map[string]any{"write_id": k.WriteID, "ignored": "stale"}, s.save()
+	}
+	if p.Seq > 0 {
+		k.WriteSeq = p.Seq
+	}
+	if p.Final || p.State == "ready" || p.State == "failed" {
+		k.WriteFinal = true
 	}
 	w := p.stickWrite
 	w.Percent = min(max(w.Percent, 0), 100)
