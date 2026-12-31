@@ -40,9 +40,12 @@ type Config struct {
 		// Days every backup file stays immutable (Object Lock).
 		LockDays int `json:"lock_days"`
 	} `json:"b2"`
-	PollSeconds   int `json:"poll_seconds"`   // default 5
-	StatusSeconds int `json:"status_seconds"` // default 60
-	RunDays       int `json:"run_days"`       // runs reported, default 90
+	PollSeconds int `json:"poll_seconds"` // default 5
+	// WorkspacePollSeconds: how often the Workspace app is asked for commands,
+	// default 15. Somebody waits at the screen, so not much slower.
+	WorkspacePollSeconds int `json:"workspace_poll_seconds"`
+	StatusSeconds        int `json:"status_seconds"` // default 60
+	RunDays              int `json:"run_days"`       // runs reported, default 90
 	// TempDir holds downloads on their way to the platform.
 	TempDir string `json:"temp_dir"`
 	// DistDir holds the agent packages the console ships
@@ -92,6 +95,9 @@ func loadConfig(path string) (*Config, error) {
 	}
 	if c.PollSeconds <= 0 {
 		c.PollSeconds = 5
+	}
+	if c.WorkspacePollSeconds <= 0 {
+		c.WorkspacePollSeconds = 15
 	}
 	if c.StatusSeconds <= 0 {
 		c.StatusSeconds = 60

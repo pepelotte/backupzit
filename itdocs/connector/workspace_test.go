@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeWorkspace is the Workspace app's command list (claim/result).
@@ -74,8 +75,24 @@ func TestWorkspaceSource(t *testing.T) {
 		{ID: "w2", CustomerID: customer, Action: "job.run", Params: other},
 		{ID: "w3", CustomerID: customer, Action: "target.delete", Params: other},
 	}
+	c.cfg.WorkspacePollSeconds = 15
+	if d := c.workspaceWait(time.Now()); d != 15*time.Second {
+		t.Errorf("idle pace: %v", d)
+	}
 	if err := c.processWorkspace(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	// Quick after a command, slow again after two minutes; an empty answer
+	// does not prolong it.
+	if d := c.workspaceWait(time.Now()); d != workspaceBusyPoll {
+		t.Errorf("pace after a command: %v", d)
+	}
+	busy := c.wsBusyUntil
+	if err := c.processWorkspace(context.Background()); err != nil || !c.wsBusyUntil.Equal(busy) {
+		t.Errorf("empty answer: %v, busy until %v, before %v", err, c.wsBusyUntil, busy)
+	}
+	if d := c.workspaceWait(busy); d != 15*time.Second {
+		t.Errorf("pace after the busy time: %v", d)
 	}
 	r := ws.results["w1"]
 	if r["status"] != "done" || r["result"].(map[string]any)["key_id"] != "5f1c2a9e" {

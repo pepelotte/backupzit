@@ -32,8 +32,10 @@ type connector struct {
 	bz  *backupZit
 	pf  *platform
 	ws  *workspaceSource // nil if not configured
-	b2  *b2
-	log *slog.Logger
+	// Until then the Workspace app is asked quickly (only used by loop).
+	wsBusyUntil time.Time
+	b2          *b2
+	log         *slog.Logger
 
 	confirm *confirmer // ID tokens of confirmations (key.show)
 
@@ -161,6 +163,14 @@ func (c *connector) loop(ctx context.Context) {
 	lastRestore := time.Now()
 	c.sendCatalog(ctx)
 	failures, wsFailures := 0, 0
+	// Own, slower pace for the Workspace app; nil (never fires) without one.
+	var wsPoll *time.Timer
+	var wsC <-chan time.Time
+	if c.ws != nil {
+		wsPoll = time.NewTimer(c.workspaceWait(time.Now()))
+		defer wsPoll.Stop()
+		wsC = wsPoll.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -176,17 +186,17 @@ func (c *connector) loop(ctx context.Context) {
 				c.log.Info("platform reachable again", "after_failures", failures)
 				failures = 0
 			}
-			if c.ws != nil {
-				if err := c.processWorkspace(ctx); err != nil {
-					wsFailures++
-					if wsFailures == 1 || wsFailures%60 == 0 {
-						c.log.Error("fetching workspace commands failed", "err", err, "failures", wsFailures)
-					}
-				} else if wsFailures > 0 {
-					c.log.Info("workspace app reachable again", "after_failures", wsFailures)
-					wsFailures = 0
+		case <-wsC:
+			if err := c.processWorkspace(ctx); err != nil {
+				wsFailures++
+				if wsFailures == 1 || wsFailures%60 == 0 {
+					c.log.Error("fetching workspace commands failed", "err", err, "failures", wsFailures)
 				}
+			} else if wsFailures > 0 {
+				c.log.Info("workspace app reachable again", "after_failures", wsFailures)
+				wsFailures = 0
 			}
+			wsPoll.Reset(c.workspaceWait(time.Now()))
 		case <-full.C:
 			c.syncStatus(ctx)
 		case <-restore.C:

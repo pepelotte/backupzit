@@ -24,6 +24,7 @@
     "size_bytes": 0
   },
   "poll_seconds": 5,
+  "workspace_poll_seconds": 15,
   "status_seconds": 60,
   "run_days": 90
 }

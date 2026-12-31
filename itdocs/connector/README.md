@@ -124,7 +124,8 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
 ## Zweite Quelle: Workspace-App
 
 Den Backup-Schlüssel fordert die Workspace-App an, nicht die Management-Plattform. Der Connector
-fragt deshalb zusätzlich alle `poll_seconds` die Auftragsliste der Workspace-App ab
+fragt deshalb zusätzlich alle `workspace_poll_seconds` (Standard 15) die Auftragsliste der
+Workspace-App ab, nach einem Auftrag 2 Minuten lang alle 5 Sekunden, weil dann jemand davor sitzt
 (`POST <workspace.url>/claim` mit `{"limit": 5}` → `{"commands": [...]}`, Ergebnis per
 `POST <workspace.url>/result` mit `{"id", "status", "result", "error"}`, beides mit
 `Authorization: Bearer <workspace.token>`). Von dort führt er nur `key.show` und die

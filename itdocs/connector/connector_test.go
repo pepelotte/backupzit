@@ -520,7 +520,7 @@ func TestConfig(t *testing.T) {
 	}
 	os.Chmod(p, 0o600)
 	c, err := loadConfig(p)
-	if err != nil || c.BackupZit.URL != "https://127.0.0.1:8443" || c.B2.LockDays != 30 || c.PollSeconds != 5 || c.b2Ready() {
+	if err != nil || c.BackupZit.URL != "https://127.0.0.1:8443" || c.B2.LockDays != 30 || c.PollSeconds != 5 || c.WorkspacePollSeconds != 15 || c.b2Ready() {
 		t.Errorf("defaults: %+v %v", c, err)
 	}
 	ex, _ := os.ReadFile("packaging/config.example.json")

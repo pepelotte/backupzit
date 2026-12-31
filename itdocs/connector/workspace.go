@@ -65,11 +65,30 @@ func (w *workspaceSource) complete(ctx context.Context, id string, result any, f
 
 var errWorkspaceAction = errors.New("diese Auftragsart ist aus der Workspace-App nicht erlaubt")
 
-// processWorkspace claims and carries out key.show commands of the Workspace app.
+// After a command the Workspace app is asked quickly for a while: somebody is
+// working there and the next command (e.g. estimate, then start) follows soon.
+const (
+	workspaceBusyPoll = 5 * time.Second
+	workspaceBusyFor  = 2 * time.Minute
+)
+
+// workspaceWait is the time until the Workspace app is asked again.
+func (c *connector) workspaceWait(now time.Time) time.Duration {
+	idle := time.Duration(c.cfg.WorkspacePollSeconds) * time.Second
+	if now.Before(c.wsBusyUntil) {
+		return min(workspaceBusyPoll, idle)
+	}
+	return idle
+}
+
+// processWorkspace claims and carries out commands of the Workspace app (workspaceActions).
 func (c *connector) processWorkspace(ctx context.Context) error {
 	cmds, err := c.ws.claim(ctx, 5)
 	if err != nil {
 		return err
+	}
+	if len(cmds) > 0 {
+		defer func() { c.wsBusyUntil = time.Now().Add(workspaceBusyFor) }()
 	}
 	for _, cmd := range cmds {
 		var res any
