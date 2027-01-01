@@ -33,6 +33,25 @@ var workspaceActions = map[string]bool{"key.show": true,
 	"vm.network": true, "vm.power": true, "vm.delete": true, "vm.rdp": true,
 	"tests.settings": true, "tests.run_now": true, "gateway.register": true, "gateway.remove": true}
 
+// workspaceTechnicianActions are accepted as well when the server's config says
+// so (workspace.technician_actions). Customers use the same app, and the
+// connector cannot see who is asking: the app has to offer these to
+// technicians only, and what opens a device or hands out an enrollment code
+// needs a technician's second factor here.
+var workspaceTechnicianActions = map[string]bool{
+	"stick.media": true, "stick.progress": true, "stick.assign": true,
+	"tool.inspect": true, "tool.check": true, "tool.run": true, "tool.cancel": true, "tool.rescue_list": true}
+
+func (c *connector) workspaceAllowed(action string) bool {
+	return workspaceActions[action] || c.cfg.Workspace.TechnicianActions && workspaceTechnicianActions[action]
+}
+
+// technicianAllowed: technician sticks and tools are open to the management
+// platform, and to the Workspace app only when switched on.
+func (c *connector) technicianAllowed(cmd Command) bool {
+	return !cmd.fromWorkspace || c.cfg.Workspace.TechnicianActions
+}
+
 func newWorkspaceSource(url, token string) *workspaceSource {
 	if url == "" {
 		return nil
@@ -94,7 +113,7 @@ func (c *connector) processWorkspace(ctx context.Context) error {
 		var res any
 		var err error
 		cmd.fromWorkspace = true
-		if workspaceActions[cmd.Action] {
+		if c.workspaceAllowed(cmd.Action) {
 			cctx, cancel := context.WithTimeout(context.WithValue(ctx, wsCtxKey{}, true), 2*time.Minute)
 			res, err = c.run(cctx, cmd)
 			cancel()

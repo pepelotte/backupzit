@@ -76,7 +76,7 @@ func (c *connector) toolCall(ctx context.Context, agentID int64, body map[string
 // toolAgent checks that the agent is a stick of (or used by) the customer
 // and gives its tools' state.
 func (c *connector) toolAgent(ctx context.Context, cmd Command, agentID int64) (map[string]any, error) {
-	if cmd.fromWorkspace {
+	if !c.technicianAllowed(cmd) {
 		return nil, &userError{errWorkspaceAction.Error()}
 	}
 	if _, err := customerPrefix(cmd.CustomerID); err != nil {

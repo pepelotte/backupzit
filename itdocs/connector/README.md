@@ -33,6 +33,7 @@ journalctl -u backupzit-connector -f
 | `b2.lock_days` | Unveränderlichkeit neuer Kundenspeicher in Tagen (Standard 30) |
 | `workspace.url` | Auftragsliste der Workspace-App für den Backup-Schlüssel: `https://itdocs.ai/api/public/backup` (optional) |
 | `workspace.token` | auf diesem Server erzeugt (`openssl rand -hex 32`), dieselbe Zeichenfolge steht in der App als Secret `BACKUP_CONNECTOR_KEY` |
+| `workspace.technician_actions` | Techniker-Sticks und Werkzeuge auch aus der Workspace-App, Standard `false` (optional) |
 
 Geheimnisse können auch per Umgebungsvariable kommen: `BZC_PLATFORM_TOKEN`, `BZC_WORKSPACE_TOKEN`, `BZC_BACKUPZIT_TOKEN`, `BZC_B2_KEY_ID`, `BZC_B2_APP_KEY`.
 
@@ -103,12 +104,13 @@ Schnittstelle: `restore-00-schnittstelle.md` (Lovable-Auftrag). Kurz:
 - **`mesh.settings`:** Die Management-Plattform schickt je Kunde (bzw. für die Techniker-Sticks)
   einen Link auf den Linux-Installer des MeshCentral-Agenten und seine SHA-256. Der Connector lädt
   ihn nach `<state_dir>/mesh/` und legt ihn als `mesh_agent_b64` in jedes neue `restore.json`.
-- Die Workspace-App bekommt Techniker-Sticks, ihre Geräte und `tool_jobs` nie zu sehen
-  (`forWorkspace`).
+- Die Workspace-App bekommt Techniker-Sticks, ihre Geräte und `tool_jobs` nicht zu sehen
+  (`forWorkspace`), außer `workspace.technician_actions` ist an (siehe „Zweite Quelle“).
 
 ### Werkzeuge aus der Management-App (`tool.*`)
 
-- `tool.inspect`, `tool.check`, `tool.run`, `tool.cancel`, `tool.rescue_list` (nur Management).
+- `tool.inspect`, `tool.check`, `tool.run`, `tool.cancel`, `tool.rescue_list` (Management; Workspace-App nur mit
+  `workspace.technician_actions`).
   `tool.run` braucht die Bestätigung `backup.tool` + Kunde + Agent + SHA-256 des Plans, nur Rolle
   `itdocs-staff`; ohne Bestätigung nur `disk_check`, `surface_scan`, `partition_scan`,
   `rescue_search`.
@@ -131,6 +133,33 @@ Workspace-App ab, nach einem Auftrag 2 Minuten lang alle 5 Sekunden, weil dann j
 `Authorization: Bearer <workspace.token>`). Von dort führt er nur `key.show` und die
 Restore-Aufträge aus (`workspaceActions`), alle anderen lehnt er ab; den Stand schickt er an
 `POST <workspace.url>/status`. Der Schlüssel läuft damit nie über die Management-Plattform.
+
+### Techniker-Funktionen aus der Workspace-App (`workspace.technician_actions`, Standard `false`)
+
+Ausgeschaltet bleibt alles wie oben. Mit `true` nimmt der Connector aus der Workspace-App zusätzlich
+`stick.create` mit `kind: "technician"`, `stick.media`, `stick.progress`, `stick.assign`,
+`stick.extend`, `stick.revoke` und `stick.log` für Techniker-Sticks sowie `tool.inspect`, `tool.check`,
+`tool.run`, `tool.cancel` und `tool.rescue_list` an. Gesperrt bleiben `tool.accounts`,
+`mesh.settings`, `stick.claim_code`, Backup-Jobs und Dateien.
+
+Bestätigungen wie bei der Management-App, mit drei zusätzlichen Regeln, weil dieselbe App auch Kunden
+benutzen und der Connector nicht sieht, wer fragt:
+
+| Auftrag aus der Workspace-App | Zusätzlich nötig |
+|---|---|
+| `stick.media` bei Kunden-Sticks | `confirm_token`, Aktion `backup.stick.media` + `stick_id`, Rolle `itdocs-staff` (enthält einen Anmeldecode) |
+| `stick.assign` | `confirm_token`, Aktion `backup.stick.assign` + `customer_id` + `agent_id`, Rolle `itdocs-staff` |
+| `restore.start` auf einem Techniker-Stick | nur ein Techniker darf bestätigen, kein Kunden-Administrator |
+
+Ein Techniker-Stick arbeitet von dort erst nach `stick.assign` für den Kunden, nicht schon durch die
+erste Benutzung. Nach einem Neustart des Connectors oder des Sticks neu zuweisen.
+
+Ohne zweiten Faktor bleiben wie bei Management: `stick.revoke`, `stick.log`, `stick.progress`,
+`tool.inspect`, `tool.check`, `tool.cancel`, `tool.rescue_list` und die lesenden Werkzeuge. Die App muss
+selbst prüfen, dass ein Techniker fragt und den Kunden betreuen darf.
+
+Im Stand (`/status`, `kind: "restore"`) kommen Techniker-Sticks, ihre Geräte und die Vorgänge getrennt
+unter `technician` (`sticks`, `restore_agents`, `tool_jobs`). Die App darf diesen Teil nur Technikern zeigen.
 
 ## Agent-Installation (`agent.installer`)
 

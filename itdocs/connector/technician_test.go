@@ -166,7 +166,7 @@ func TestMeshHostname(t *testing.T) {
 func TestForWorkspace(t *testing.T) {
 	st := map[string]any{"kind": "restore", "sticks": []map[string]any{{"kind": "technician"}, {"kind": "customer"}},
 		"restore_agents": []map[string]any{{"stick_kind": "technician"}}, "tool_jobs": []any{1}}
-	w := forWorkspace(st)
+	w := forWorkspace(st, false)
 	if len(w["sticks"].([]map[string]any)) != 1 || len(w["restore_agents"].([]map[string]any)) != 0 || w["tool_jobs"] != nil {
 		t.Fatalf("%v", w)
 	}

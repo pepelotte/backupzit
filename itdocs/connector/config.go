@@ -20,10 +20,13 @@ type Config struct {
 		URL   string `json:"url"`
 		Token string `json:"token"`
 	} `json:"platform"`
-	// Workspace is the itdocs Workspace app; it may only send key.show. Optional.
+	// Workspace is the itdocs Workspace app (workspaceActions). Optional.
 	Workspace struct {
 		URL   string `json:"url"`   // https://itdocs.ai/api/public/backup
 		Token string `json:"token"` // created on this server, also stored in the app
+		// TechnicianActions opens the technicians' functions (technician
+		// sticks, tools on the stick) for the Workspace app. Default off.
+		TechnicianActions bool `json:"technician_actions"`
 	} `json:"workspace"`
 	BackupZit struct {
 		URL         string `json:"url"`         // https://127.0.0.1:8443
