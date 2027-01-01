@@ -307,12 +307,27 @@ func TestRestoreFlow(t *testing.T) {
 	})}); err == nil || !strings.Contains(err.Error(), "Administratoren") {
 		t.Errorf("member confirmed: %v", err)
 	}
-	// A technician (role in the token) of IT Docs, not in this customer's workspace.
-	res, err = do("restore.start", map[string]any{"plan": plan, "confirm_token": ids.token(nonce, func(m map[string]any) {
+	// A technician (role in the token) of IT Docs, not in this customer's workspace. The
+	// command comes from the Workspace app; without the role it is refused there too.
+	ws := func(change func(m map[string]any)) (map[string]any, error) {
+		b, _ := json.Marshal(map[string]any{"plan": plan, "confirm_token": ids.token(nonce, change)})
+		res, err := c.run(context.WithValue(ctx, wsCtxKey{}, true), Command{ID: "w", CustomerID: customer, Action: "restore.start",
+			Params: b, RequestedBy: "h.faiss@itdocs.de", fromWorkspace: true})
+		m, _ := res.(map[string]any)
+		return m, err
+	}
+	stranger := func(m map[string]any) {
 		delete(m, "itdocs_workspace_role")
 		delete(m, "itdocs_org")
-		m["email"], m["itdocs_roles"] = "h.faiss@itdocs.de", []any{"itdocs-staff"}
-	})})
+		m["email"] = "h.faiss@itdocs.de"
+	}
+	if _, err := ws(stranger); err == nil || !strings.Contains(err.Error(), "Administratoren") {
+		t.Errorf("no technician role confirmed: %v", err)
+	}
+	if !workspaceActions["restore.start"] {
+		t.Error("restore.start must be open to the Workspace app")
+	}
+	res, err = ws(func(m map[string]any) { stranger(m); m["itdocs_roles"] = []any{"itdocs-staff"} })
 	if err != nil || res["restore_id"] == "" || len(con.restores) != 1 {
 		t.Fatalf("restore.start: %v %v", res, err)
 	}
