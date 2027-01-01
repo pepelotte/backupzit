@@ -149,10 +149,10 @@ func (s *restoreStore) stick(customer, id string) (*stickRec, error) {
 }
 
 // stickFor finds a stick of the command's customer, or a technician stick
-// (management platform only).
-func (s *restoreStore) stickFor(cmd Command, id string) (*stickRec, error) {
-	for _, k := range s.st.Sticks {
-		if k.ID == id && (k.CustomerID == cmd.CustomerID || (k.Kind == "technician" && !cmd.fromWorkspace)) {
+// (technicianAllowed); the caller holds rs.mu.
+func (c *connector) stickFor(cmd Command, id string) (*stickRec, error) {
+	for _, k := range c.rs.st.Sticks {
+		if k.ID == id && (k.CustomerID == cmd.CustomerID || (k.Kind == "technician" && c.technicianAllowed(cmd))) {
 			return k, nil
 		}
 	}
@@ -238,7 +238,7 @@ func actStickRevoke(ctx context.Context, c *connector, cmd Command) (any, error)
 		return nil, err
 	}
 	c.rs.mu.Lock()
-	k, err := c.rs.stickFor(cmd, p.StickID)
+	k, err := c.stickFor(cmd, p.StickID)
 	c.rs.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -271,7 +271,7 @@ func actStickExtend(ctx context.Context, c *connector, cmd Command) (any, error)
 		return nil, err
 	}
 	c.rs.mu.Lock()
-	tk, _ := c.rs.stickFor(cmd, p.StickID)
+	tk, _ := c.stickFor(cmd, p.StickID)
 	c.rs.mu.Unlock()
 	if tk != nil && tk.Kind == "technician" {
 		return actTechStickExtend(ctx, c, cmd, tk, p.ConfirmToken)
@@ -297,9 +297,9 @@ func actStickExtend(ctx context.Context, c *connector, cmd Command) (any, error)
 	return map[string]any{"expires_at": until.Format(time.RFC3339)}, s.save()
 }
 
-// actStickMedia gives the management platform what its agent writes to the
-// stick: the image and restore.json with a fresh enrollment code. Only the
-// management platform may ask (not in workspaceActions).
+// actStickMedia gives the app what its agent writes to the stick: the image
+// and restore.json with a fresh enrollment code. The Workspace app may ask
+// only with workspace.technician_actions.
 func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) {
 	p, err := params[struct {
 		StickID      string `json:"stick_id"`
@@ -309,18 +309,16 @@ func actStickMedia(ctx context.Context, c *connector, cmd Command) (any, error) 
 		return nil, err
 	}
 	c.rs.mu.Lock()
-	k, err := c.rs.stickFor(cmd, p.StickID)
+	k, err := c.stickFor(cmd, p.StickID)
 	tech := k != nil && k.Kind == "technician"
 	c.rs.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if tech {
+	if tech || cmd.fromWorkspace {
 		// A technician stick unlocks all tools: writing it again needs the
-		// second factor of a technician, like creating it.
-		if cmd.fromWorkspace {
-			return nil, &userError{errWorkspaceAction.Error()}
-		}
+		// second factor of a technician, like creating it. From the Workspace
+		// app also for customer sticks: the answer holds an enrollment code.
 		if _, err := c.confirmStaff(ctx, cmd, p.ConfirmToken, "backup.stick.media", p.StickID); err != nil {
 			return nil, err
 		}
@@ -336,7 +334,7 @@ func (c *connector) stickMedia(ctx context.Context, cmd Command, stickID string)
 		return nil, fail("Das Abbild für Restore-Sticks ist am Backup-Server noch nicht eingerichtet")
 	}
 	c.rs.mu.Lock()
-	k, err := c.rs.stickFor(cmd, p.StickID)
+	k, err := c.stickFor(cmd, p.StickID)
 	var number int
 	var expires time.Time
 	if k != nil {
@@ -437,7 +435,7 @@ func actStickProgress(ctx context.Context, c *connector, cmd Command) (any, erro
 	s := c.rs
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k, err := s.stickFor(cmd, p.StickID)
+	k, err := c.stickFor(cmd, p.StickID)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +517,7 @@ func limitEvents(ev []stickEvent) []stickEvent {
 func (c *connector) mediaFailed(cmd Command, stickID, code, text string) {
 	c.rs.mu.Lock()
 	defer c.rs.mu.Unlock()
-	k, err := c.rs.stickFor(cmd, stickID)
+	k, err := c.stickFor(cmd, stickID)
 	if err != nil {
 		return
 	}
@@ -675,6 +673,9 @@ func actRestoreStart(ctx context.Context, c *connector, cmd Command) (any, error
 	if err != nil {
 		return nil, err
 	}
+	if cust, _, _ := parseLabel(fmt.Sprint(ag["enroll_label"])); cust == techScope && cmd.fromWorkspace && !cl.isStaff() {
+		return nil, fail("Auf einem Techniker-Stick können nur Techniker von IT DOCS bestätigen")
+	}
 	if toInt(ag["busy_restore"]) > 0 || c.agentBusy(plan.Target.AgentID) {
 		return nil, fail("Auf diesem Gerät läuft schon eine Wiederherstellung")
 	}
@@ -823,7 +824,9 @@ func (c *connector) restoreAgent(ctx context.Context, customer string, id int64)
 		return nil, fail("Das Zielgerät gehört nicht zu diesem Kunden")
 	}
 	if cust == techScope { // a technician stick works for the customer that uses it first
-		if fromWorkspace(ctx) {
+		// From the Workspace app only after a confirmed stick.assign, never by
+		// first use: customers can send commands there, too.
+		if fromWorkspace(ctx) && (!c.cfg.Workspace.TechnicianActions || c.techBinding(id) != customer) {
 			return nil, fail("Das Zielgerät gehört nicht zu diesem Kunden")
 		}
 		if err := c.bindTech(id, customer); err != nil {
@@ -1479,15 +1482,17 @@ func (c *connector) sendBoth(ctx context.Context, st map[string]any) {
 		c.log.Error("reporting state to the platform failed", "kind", st["kind"], "err", err)
 	}
 	if c.ws != nil {
-		if err := c.ws.call(ctx, "/status", forWorkspace(st), nil); err != nil {
+		if err := c.ws.call(ctx, "/status", forWorkspace(st, c.cfg.Workspace.TechnicianActions), nil); err != nil {
 			c.log.Error("reporting state to the workspace app failed", "kind", st["kind"], "err", err)
 		}
 	}
 }
 
 // forWorkspace leaves out what customers do not see: technician sticks,
-// devices started from them, and the tool jobs of IT DOCS.
-func forWorkspace(st map[string]any) map[string]any {
+// devices started from them, and the tool jobs of IT DOCS. With technician
+// these come separately under "technician", which the app must show to
+// technicians only.
+func forWorkspace(st map[string]any, technician bool) map[string]any {
 	if st["kind"] != "restore" {
 		return st
 	}
@@ -1495,11 +1500,14 @@ func forWorkspace(st map[string]any) map[string]any {
 	for k, v := range st {
 		out[k] = v
 	}
+	techSticks, techAgents := []map[string]any{}, []map[string]any{}
 	if l, ok := st["sticks"].([]map[string]any); ok {
 		keep := []map[string]any{}
 		for _, s := range l {
 			if s["kind"] != "technician" {
 				keep = append(keep, s)
+			} else {
+				techSticks = append(techSticks, s)
 			}
 		}
 		out["sticks"] = keep
@@ -1509,10 +1517,15 @@ func forWorkspace(st map[string]any) map[string]any {
 		for _, a := range l {
 			if a["stick_kind"] != "technician" {
 				keep = append(keep, a)
+			} else {
+				techAgents = append(techAgents, a)
 			}
 		}
 		out["restore_agents"] = keep
 	}
 	delete(out, "tool_jobs")
+	if technician {
+		out["technician"] = map[string]any{"sticks": techSticks, "restore_agents": techAgents, "tool_jobs": st["tool_jobs"]}
+	}
 	return out
 }

@@ -166,7 +166,7 @@ func actStickLog(ctx context.Context, c *connector, cmd Command) (any, error) {
 	}
 	c.rs.mu.Lock()
 	defer c.rs.mu.Unlock()
-	k, err := c.rs.stickFor(cmd, p.StickID)
+	k, err := c.stickFor(cmd, p.StickID)
 	if err != nil {
 		return nil, err
 	}

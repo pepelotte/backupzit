@@ -137,7 +137,7 @@ func TestTools(t *testing.T) {
 	if len(tj) != 2 || tj[0]["customer_id"] != customer || tj[0]["confirmed_by"] != "h.faiss@itdocs.de" || tj[0]["state"] != "running" || tj[1]["confirmed_by"] != nil {
 		t.Fatalf("tool_jobs: %v", tj)
 	}
-	if _, ok := forWorkspace(st)["tool_jobs"]; ok {
+	if _, ok := forWorkspace(st, false)["tool_jobs"]; ok {
 		t.Fatal("tool jobs in the Workspace app's state")
 	}
 	if _, err := run(false, "tool.cancel", map[string]any{"job_id": res["job_id"]}); err != nil || con.bodies[len(con.bodies)-1]["op"] != "cancel" {

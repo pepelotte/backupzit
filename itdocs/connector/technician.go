@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -87,7 +88,7 @@ func (c *connector) confirmStaff(ctx context.Context, cmd Command, token, action
 }
 
 func actTechStickCreate(ctx context.Context, c *connector, cmd Command) (any, error) {
-	if cmd.fromWorkspace {
+	if !c.technicianAllowed(cmd) {
 		return nil, &userError{errWorkspaceAction.Error()}
 	}
 	p, err := params[struct {
@@ -136,7 +137,7 @@ func actTechStickCreate(ctx context.Context, c *connector, cmd Command) (any, er
 // actTechStickExtend starts another 90 days. The signed validity is on the
 // stick itself, so the stick has to be written again afterwards.
 func actTechStickExtend(ctx context.Context, c *connector, cmd Command, k *stickRec, token string) (any, error) {
-	if cmd.fromWorkspace {
+	if !c.technicianAllowed(cmd) {
 		return nil, &userError{errWorkspaceAction.Error()}
 	}
 	cl, err := c.confirmStaff(ctx, cmd, token, "backup.stick.extend", k.ID)
@@ -172,17 +173,26 @@ func (c *connector) techStickConfig(conf map[string]any, k *stickRec) error {
 // ---- stick.assign: a free technician stick works for this customer now
 
 func actStickAssign(ctx context.Context, c *connector, cmd Command) (any, error) {
-	if cmd.fromWorkspace {
+	if !c.technicianAllowed(cmd) {
 		return nil, &userError{errWorkspaceAction.Error()}
 	}
 	p, err := params[struct {
-		AgentID int64 `json:"agent_id"`
+		AgentID      int64  `json:"agent_id"`
+		ConfirmToken string `json:"confirm_token"`
 	}](cmd)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := customerPrefix(cmd.CustomerID); err != nil {
 		return nil, err
+	}
+	if cmd.fromWorkspace {
+		// Opens the device to this customer's workspace: a technician's second
+		// factor is needed, the management platform has none for this.
+		if _, err := c.confirmStaff(ctx, cmd, p.ConfirmToken, "backup.stick.assign", cmd.CustomerID, strconv.FormatInt(p.AgentID, 10)); err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, wsCtxKey{}, false) // confirmed: may bind
 	}
 	if _, err := c.restoreAgent(ctx, cmd.CustomerID, p.AgentID); err != nil {
 		return nil, err
