@@ -41,7 +41,7 @@ for c in curl python3; do command -v "$c" >/dev/null || stop "$c is missing"; do
 CUR=$(ver $PKG); SRV=$(ver backupzit-server)
 echo "installed: connector ${CUR:-none}, server ${SRV:-none}"
 [ -n "$CUR" ] && [ -n "$SRV" ] || stop "this is not the backup server"
-if [ "$(num "$CUR")" -ge $NEW ]; then echo "RESULT: ALREADY $CUR"; check; exit 0; fi
+if [ "$(num "$CUR")" -ge "$NEW" ]; then echo "RESULT: ALREADY $CUR"; check; exit 0; fi
 [ "$(num "$CUR")" -ge 41 ] || stop "connector older than .41"
 [ "$(num "$SRV")" -ge 41 ] || stop "server older than .41"
 systemctl is-active --quiet backupzit-server || stop "backupzit-server is not active"
@@ -57,22 +57,22 @@ mkdir -p "$DIR"
 cp -a "$CONF" "$DIR/"
 cp -a "$STATE" "$DIR/"
 OLD=$(num "$CUR")
-curl -fsSL --retry 3 -o "$DIR/$(deb $NEW)" "$BASE/v0.48.2-itdocs.$NEW/$(deb $NEW)" || stop "download failed"
-echo "$SHA  $DIR/$(deb $NEW)" | sha256sum -c --quiet || stop "checksum wrong"
+curl -fsSL --retry 3 -o "$DIR/$(deb "$NEW")" "$BASE/v0.48.2-itdocs.$NEW/$(deb "$NEW")" || stop "download failed"
+echo "$SHA  $DIR/$(deb "$NEW")" | sha256sum -c --quiet || stop "checksum wrong"
 curl -fsSL --retry 3 -o "$DIR/$(deb "$OLD")" "$BASE/v0.48.2-itdocs.$OLD/$(deb "$OLD")" || stop "download of the old version failed"
 curl -fsSL --retry 3 "$BASE/v0.48.2-itdocs.$OLD/SHA256SUMS" | grep -F " $(deb "$OLD")" > "$DIR/old.sum" || stop "checksum of the old version missing"
 (cd "$DIR" && sha256sum -c --quiet old.sum) || stop "checksum of the old version wrong"
-SIM=$(apt-get -s install "$DIR/$(deb $NEW)") || stop "apt simulation failed"
+SIM=$(apt-get -s install "$DIR/$(deb "$NEW")") || stop "apt simulation failed"
 PLAN=$(grep -E '^(Inst|Remv) ' <<<"$SIM" | awk '{print $1" "$2}' | sort -u)
 [ "$PLAN" = "Inst $PKG" ] || stop "apt would change more: $PLAN"
 idle || stop "a stick, restore or tool is in use"
 echo "backup of the settings: $DIR"
 
 ok=1
-apt-get -o DPkg::Lock::Timeout=900 install -y "$DIR/$(deb $NEW)" || ok=0
+apt-get -o DPkg::Lock::Timeout=900 install -y "$DIR/$(deb "$NEW")" || ok=0
 sleep 20
 systemctl is-active --quiet $PKG || ok=0
-[ "$(num "$(ver $PKG)")" = $NEW ] || ok=0
+[ "$(num "$(ver $PKG)")" = "$NEW" ] || ok=0
 check || ok=0
 if [ $ok = 0 ]; then
     echo "new version does not run properly, going back to .$OLD"
